@@ -32,6 +32,9 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import java.io.File
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -95,6 +98,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnDismissCustom: MaterialButton
     private lateinit var switchShowEta: MaterialSwitch
 
+    private lateinit var tvAppVersion: TextView
+    private lateinit var tvUpdateStatus: TextView
+    private lateinit var progressUpdate: LinearProgressIndicator
+    private lateinit var btnCheckUpdate: MaterialButton
+
     private lateinit var ivGuideChevron: ImageView
     private lateinit var containerGuideBody: View
 
@@ -104,6 +112,10 @@ class MainActivity : AppCompatActivity() {
     private var lastRenderedPreviewKey = ""
     private var setupExpandedByUser: Boolean? = null
     private var isGuideExpanded = false
+    private var pendingRelease: AppUpdater.ReleaseInfo? = null
+    private var downloadedApkFile: File? = null
+    private var waitingInstallPermission = false
+    private var isUpdateBusy = false
 
     private val samples = listOf(
         SampleTurn("2,9 km", DirectionArt.Type.U_TURN, "Jalan Jogja - Solo", "15 mnt · 5,5 km · 08.23"),
@@ -145,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         NavigationNotificationHelper.ensureChannel(this)
+        AppUpdater.cleanupOldUpdates(this)
         bindViews()
         setupListeners()
         refreshAllViews(animateLayout = false)
@@ -160,6 +173,13 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         MapsNotificationListener.syncNow(forceForward = false)
         refreshAllViews(animateLayout = false)
+        if (waitingInstallPermission) {
+            waitingInstallPermission = false
+            val apk = downloadedApkFile
+            if (apk != null && apk.exists() && packageManager.canRequestPackageInstalls()) {
+                launchApkInstaller(apk)
+            }
+        }
     }
 
     override fun onStop() {
@@ -221,6 +241,12 @@ class MainActivity : AppCompatActivity() {
         btnDismissKeep = findViewById(R.id.btnDismissKeep)
         btnDismissCustom = findViewById(R.id.btnDismissCustom)
         switchShowEta = findViewById(R.id.switchShowEta)
+
+        tvAppVersion = findViewById(R.id.tvAppVersion)
+        tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
+        progressUpdate = findViewById(R.id.progressUpdate)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        tvAppVersion.text = "v${AppUpdater.getCurrentVersionName(this)}"
 
         ivGuideChevron = findViewById(R.id.ivGuideChevron)
         containerGuideBody = findViewById(R.id.containerGuideBody)
@@ -293,6 +319,8 @@ class MainActivity : AppCompatActivity() {
             )
             renderCockpit(animatePreview = true)
         }
+
+        btnCheckUpdate.setOnClickListener { handleUpdateButtonClick() }
 
         findViewById<View>(R.id.headerGuide).setOnClickListener {
             isGuideExpanded = !isGuideExpanded
@@ -812,6 +840,181 @@ class MainActivity : AppCompatActivity() {
             "Gagal mengirim notifikasi tes"
         }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun handleUpdateButtonClick() {
+        if (isUpdateBusy) return
+
+        val readyApk = downloadedApkFile
+        if (readyApk != null && readyApk.exists()) {
+            promptInstallApk(readyApk)
+            return
+        }
+
+        val release = pendingRelease
+        if (release != null) {
+            startUpdateDownload(release)
+            return
+        }
+
+        startUpdateCheck()
+    }
+
+    private fun startUpdateCheck() {
+        isUpdateBusy = true
+        btnCheckUpdate.isEnabled = false
+        btnCheckUpdate.text = "Memeriksa..."
+        tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        tvUpdateStatus.text = "Memeriksa rilis terbaru di GitHub..."
+        progressUpdate.visibility = View.VISIBLE
+        progressUpdate.isIndeterminate = true
+
+        AppUpdater.checkForUpdate(this) { result ->
+            isUpdateBusy = false
+            btnCheckUpdate.isEnabled = true
+            progressUpdate.visibility = View.GONE
+
+            when (result) {
+                is AppUpdater.CheckResult.UpdateAvailable -> {
+                    pendingRelease = result.release
+                    downloadedApkFile = null
+                    val sizeText = formatFileSizeMb(result.release.apkSizeBytes)
+                    val notesLine = result.release.notes
+                        .lineSequence()
+                        .map { it.trim() }
+                        .firstOrNull { it.isNotEmpty() }
+                        .orEmpty()
+                    tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
+                    tvUpdateStatus.text = buildString {
+                        append("Tersedia versi ${result.release.tagName}")
+                        if (sizeText.isNotEmpty()) append(" ($sizeText)")
+                        if (notesLine.isNotEmpty()) {
+                            append("\n")
+                            append(notesLine)
+                        }
+                    }
+                    styleUpdateButtonPrimary("Unduh & Update ke ${result.release.tagName}")
+                }
+                is AppUpdater.CheckResult.UpToDate -> {
+                    pendingRelease = null
+                    tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.status_ok))
+                    tvUpdateStatus.text = "Versi terpasang sudah paling baru (v${result.currentVersion})."
+                    styleUpdateButtonNeutral("Cek Update Lagi")
+                }
+                is AppUpdater.CheckResult.Error -> {
+                    pendingRelease = null
+                    tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.status_warn))
+                    tvUpdateStatus.text = result.message
+                    styleUpdateButtonNeutral("Coba Cek Lagi")
+                }
+            }
+        }
+    }
+
+    private fun startUpdateDownload(release: AppUpdater.ReleaseInfo) {
+        isUpdateBusy = true
+        btnCheckUpdate.isEnabled = false
+        btnCheckUpdate.text = "Mengunduh..."
+        tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        tvUpdateStatus.text = "Mengunduh ${release.tagName}..."
+        progressUpdate.visibility = View.VISIBLE
+        progressUpdate.isIndeterminate = true
+
+        AppUpdater.downloadApk(
+            context = this,
+            release = release,
+            onProgress = { percent, downloaded, total ->
+                if (percent >= 0) {
+                    progressUpdate.isIndeterminate = false
+                    progressUpdate.setProgressCompat(percent, areAnimationsEnabled())
+                    val dMb = formatFileSizeMb(downloaded)
+                    val tMb = formatFileSizeMb(total)
+                    tvUpdateStatus.text = "Mengunduh ${release.tagName} ($percent% · $dMb / $tMb)"
+                }
+            },
+            onFinished = { result ->
+                isUpdateBusy = false
+                btnCheckUpdate.isEnabled = true
+                progressUpdate.visibility = View.GONE
+
+                when (result) {
+                    is AppUpdater.DownloadResult.Success -> {
+                        downloadedApkFile = result.apkFile
+                        tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.status_ok))
+                        tvUpdateStatus.text = "Unduhan ${release.tagName} selesai. Ketuk untuk memasang update."
+                        styleUpdateButtonPrimary("Pasang Update ${release.tagName}")
+                        promptInstallApk(result.apkFile)
+                    }
+                    is AppUpdater.DownloadResult.Error -> {
+                        tvUpdateStatus.setTextColor(ContextCompat.getColor(this, R.color.status_warn))
+                        tvUpdateStatus.text = result.message
+                        styleUpdateButtonPrimary("Coba Unduh Ulang")
+                    }
+                }
+            }
+        )
+    }
+
+    private fun promptInstallApk(apkFile: File) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            waitingInstallPermission = true
+            Toast.makeText(
+                this,
+                "Aktifkan izin Pasang Aplikasi untuk RIGTEXNAV, lalu kembali",
+                Toast.LENGTH_LONG
+            ).show()
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            )
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(intent)
+            } else {
+                openAppDetailsSettings()
+            }
+            return
+        }
+        launchApkInstaller(apkFile)
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        try {
+            startActivity(AppUpdater.createInstallIntent(this, apkFile))
+        } catch (_: Exception) {
+            Toast.makeText(
+                this,
+                "Tidak dapat membuka installer APK di perangkat ini",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun styleUpdateButtonPrimary(label: String) {
+        btnCheckUpdate.text = label
+        btnCheckUpdate.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.accent_amber)
+        )
+        btnCheckUpdate.strokeColor = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.accent_amber)
+        )
+        btnCheckUpdate.setTextColor(ContextCompat.getColor(this, R.color.on_accent_amber))
+    }
+
+    private fun styleUpdateButtonNeutral(label: String) {
+        btnCheckUpdate.text = label
+        btnCheckUpdate.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.bg_surface_alt)
+        )
+        btnCheckUpdate.strokeColor = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.border_control)
+        )
+        btnCheckUpdate.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+    }
+
+    private fun formatFileSizeMb(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val mb = bytes / (1024.0 * 1024.0)
+        return String.format(Locale.US, "%.1f MB", mb)
     }
 
     private fun showSecondsInputDialog(
