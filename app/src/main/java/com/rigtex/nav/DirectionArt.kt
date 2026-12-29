@@ -2,45 +2,51 @@ package com.rigtex.nav
 
 import android.content.Context
 
-/**
- * Menyediakan representasi panah besar berbasis blok emoji berwarna & segitiga arah
- * dengan perataan posisi mengikuti arah belokan untuk layar Huawei Band 11 Pro.
- */
 object DirectionArt {
 
-    private const val PREFS_NAME = "rigtexnav_prefs"
-    private const val KEY_STYLE = "arrow_style"
-
-    // Pengisi gelap untuk menggeser posisi panah ke tengah/kanan tanpa di-trim oleh Band
+    // Pengisi gelap agar posisi panah ke tengah/kanan tidak di-trim oleh layar Huawei Band.
     private const val D = "⬛"
 
-    enum class Style(val label: String) {
-        COLORED_POSITIONED("Aksen Kuning + Posisi Arah (🟨▶)"),
-        WHITE_POSITIONED("Putih + Posisi Arah (⬜▶)"),
-        CLEAN_EMOJI("Emoji Tunggal")
+    data class FormattedNav(
+        val title: String,
+        val art: String,
+        val shortRoad: String,
+        val body: String
+    )
+
+    enum class Style(val shortTitle: String, val caption: String) {
+        COLORED_POSITIONED("Aksen Kuning", "Blok kuning + posisi arah"),
+        WHITE_POSITIONED("Putih Minimal", "Blok putih kontras tinggi"),
+        CLEAN_EMOJI("Emoji Tunggal", "Ikon ringkas satu baris")
     }
 
     enum class Type(val shortLabel: String) {
-        U_TURN("PUTAR"),
+        U_TURN("PUTAR BALIK"),
         ROUNDABOUT("BUNDARAN"),
         SLIGHT_LEFT("SERONG KIRI"),
         SLIGHT_RIGHT("SERONG KANAN"),
-        LEFT("KIRI"),
-        RIGHT("KANAN"),
+        LEFT("BELOK KIRI"),
+        RIGHT("BELOK KANAN"),
         STRAIGHT("LURUS"),
         DESTINATION("TUJUAN"),
         DEFAULT("NAVIGASI")
     }
 
     private val RULES: List<Pair<List<String>, Type>> = listOf(
-        listOf("putar balik", "u-turn") to Type.U_TURN,
-        listOf("bundaran", "roundabout") to Type.ROUNDABOUT,
-        listOf("serong kiri", "slight left", "keep left") to Type.SLIGHT_LEFT,
-        listOf("serong kanan", "slight right", "keep right") to Type.SLIGHT_RIGHT,
-        listOf("belok kiri", "turn left", "kiri", "left") to Type.LEFT,
-        listOf("belok kanan", "turn right", "kanan", "right") to Type.RIGHT,
-        listOf("lurus", "straight", "continue") to Type.STRAIGHT,
-        listOf("tujuan", "arrived", "destination") to Type.DESTINATION
+        listOf("putar balik", "balik arah", "u-turn", "make a u-turn") to Type.U_TURN,
+        listOf("bundaran", "roundabout", "rotary", "keluar ke-") to Type.ROUNDABOUT,
+        listOf(
+            "serong kiri", "tetap di kiri", "ambil jalur kiri",
+            "slight left", "keep left", "bear left"
+        ) to Type.SLIGHT_LEFT,
+        listOf(
+            "serong kanan", "tetap di kanan", "ambil jalur kanan",
+            "slight right", "keep right", "bear right"
+        ) to Type.SLIGHT_RIGHT,
+        listOf("belok tajam kiri", "belok kiri", "sharp left", "turn left", "kiri", "left") to Type.LEFT,
+        listOf("belok tajam kanan", "belok kanan", "sharp right", "turn right", "kanan", "right") to Type.RIGHT,
+        listOf("lurus", "terus", "lanjut", "straight", "continue", "head ") to Type.STRAIGHT,
+        listOf("tujuan", "tiba", "sampai", "arrived", "destination") to Type.DESTINATION
     )
 
     fun resolve(instruction: String): Type {
@@ -59,13 +65,24 @@ object DirectionArt {
         NavPreferences.setArrowStyle(context, style)
     }
 
-    fun formatNotification(
+    fun formatParts(
         context: Context,
         distance: String?,
         direction: Type,
         roadOrDetail: String
-    ): Pair<String, String> {
-        val style = getSelectedStyle(context)
+    ): FormattedNav = formatParts(
+        style = getSelectedStyle(context),
+        distance = distance,
+        direction = direction,
+        roadOrDetail = roadOrDetail
+    )
+
+    fun formatParts(
+        style: Style,
+        distance: String?,
+        direction: Type,
+        roadOrDetail: String
+    ): FormattedNav {
         val title = if (!distance.isNullOrBlank()) {
             "$distance · ${direction.shortLabel}"
         } else {
@@ -75,7 +92,7 @@ object DirectionArt {
         val art = renderArt(direction, style)
         val shortRoad = roadOrDetail.trim().take(28)
         val body = if (shortRoad.isNotBlank()) "$art\n$shortRoad" else art
-        return title to body
+        return FormattedNav(title = title, art = art, shortRoad = shortRoad, body = body)
     }
 
     private fun renderArt(type: Type, style: Style): String = when (style) {
@@ -85,7 +102,6 @@ object DirectionArt {
     }
 
     private fun renderColoredPositioned(type: Type): String = when (type) {
-        // Kiri: menempel ke sisi kiri
         Type.LEFT -> """
             ◀️🟨⬜⬜
             ${D}${D}${D}⬜
@@ -93,7 +109,6 @@ object DirectionArt {
             ${D}${D}${D}⬜
         """.trimIndent()
 
-        // Kanan: digeser ke kanan
         Type.RIGHT -> """
             ${D}${D}⬜⬜🟨▶️
             ${D}${D}⬜
@@ -101,7 +116,6 @@ object DirectionArt {
             ${D}${D}⬜
         """.trimIndent()
 
-        // Putar balik: di tengah dengan aksen kuning
         Type.U_TURN -> """
             ${D}🟨🟨🟨
             ${D}🟨${D}⬜
@@ -109,7 +123,6 @@ object DirectionArt {
             ${D}${D}${D}⬜
         """.trimIndent()
 
-        // Bundaran: di tengah dengan aksen kuning
         Type.ROUNDABOUT -> """
             ${D}${D}🔼
             ${D}🟨${D}🟨
@@ -117,7 +130,6 @@ object DirectionArt {
             ${D}${D}⬜
         """.trimIndent()
 
-        // Lurus: di tengah dengan aksen kuning
         Type.STRAIGHT -> """
             ${D}${D}🔼
             ${D}🟨🟨🟨

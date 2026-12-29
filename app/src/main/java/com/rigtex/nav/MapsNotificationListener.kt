@@ -4,15 +4,11 @@ import android.app.Notification
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.lang.ref.WeakReference
 
-/**
- * Mendengarkan notifikasi aktif dari Google Maps dan meneruskannya sebagai
- * notifikasi ringkas berikon panah besar untuk Huawei Band 11 Pro,
- * dilengkapi filter anti-spam jarak agar Band tidak bergetar terus-menerus.
- */
 class MapsNotificationListener : NotificationListenerService() {
 
-    private var lastSentText: String? = null
+    private var lastSentSignature: String? = null
     private var lastDirection: DirectionArt.Type? = null
     private var lastRoad: String? = null
     private var lastDistanceMeters: Int? = null
@@ -23,64 +19,144 @@ class MapsNotificationListener : NotificationListenerService() {
         NavigationNotificationHelper.ensureChannel(this)
     }
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        activeInstance = WeakReference(this)
+        NavigationStateHolder.setListenerConnected(true)
+        syncActiveMapsNotification()
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        activeInstance = null
+        resetCache()
+        NavigationStateHolder.setListenerConnected(false)
+    }
+
+    override fun onDestroy() {
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+        }
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || sbn.packageName != GOOGLE_MAPS_PACKAGE) return
-        if (!NavPreferences.isForwardingEnabled(this)) return
+        processMapsNotification(sbn, forceForward = false)
+    }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn?.packageName != GOOGLE_MAPS_PACKAGE) return
+        resetCache()
+        NavigationStateHolder.clearNavigation()
+        NavigationNotificationHelper.cancelNavigationNotification(this)
+    }
+
+    fun syncActiveMapsNotification(forceForward: Boolean = false) {
+        val currentNotifications = try {
+            activeNotifications
+        } catch (_: SecurityException) {
+            return
+        } ?: return
+
+        val mapsSbn = currentNotifications.firstOrNull { it.packageName == GOOGLE_MAPS_PACKAGE }
+        if (mapsSbn != null) {
+            processMapsNotification(mapsSbn, forceForward = forceForward)
+        } else {
+            resetCache()
+            NavigationStateHolder.clearNavigation()
+        }
+    }
+
+    private fun processMapsNotification(sbn: StatusBarNotification, forceForward: Boolean) {
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
 
-        if (title.isEmpty() && text.isEmpty()) return
+        val primaryTitle = if (title.isNotEmpty()) title else bigTitle
+        val primaryText = if (text.isNotEmpty()) text else bigText
+        if (primaryTitle.isEmpty() && primaryText.isEmpty()) return
 
-        val combinedForDirection = "$title $text $subText"
+        val combinedForDirection = "$primaryTitle $primaryText $bigText $subText"
         val direction = DirectionArt.resolve(combinedForDirection)
-        val distance = extractDistance(title) ?: extractDistance(text)
+        val distance = extractDistance(primaryTitle)
+            ?: extractDistance(primaryText)
+            ?: extractDistance(bigText)
 
-        // Lewati notifikasi Google Maps non-navigasi
+        // Lewati notifikasi Google Maps non-navigasi (ulasan, promo, pengingat lokasi).
         if (distance == null && direction == DirectionArt.Type.DEFAULT) return
 
-        val detailLine = cleanDetailText(title, text, distance)
+        val detailLine = cleanDetailText(primaryTitle, primaryText, distance)
         val distanceMeters = parseDistanceMeters(distance)
         val nowMs = SystemClock.elapsedRealtime()
 
-        if (!shouldNotify(direction, detailLine, distanceMeters, nowMs)) return
-
-        val (formattedTitle, formattedBody) = DirectionArt.formatNotification(
+        val formatted = DirectionArt.formatParts(
             context = this,
             distance = distance,
             direction = direction,
             roadOrDetail = detailLine
         )
 
-        val signature = "$formattedTitle|$formattedBody"
-        if (signature == lastSentText) return
+        if (!NavPreferences.isForwardingEnabled(this)) {
+            NavigationStateHolder.onNavigationTick(
+                direction = direction,
+                distance = distance,
+                distanceMeters = distanceMeters,
+                road = detailLine,
+                formatted = formatted,
+                forwardedToBand = false,
+                deliveryNote = "Penerusan sedang dimatikan"
+            )
+            return
+        }
 
-        lastSentText = signature
-        lastDirection = direction
-        lastRoad = detailLine
-        lastDistanceMeters = distanceMeters
-        lastSentAtMs = nowMs
+        val signature = "${formatted.title}|${formatted.body}"
+        val isDuplicate = !forceForward && signature == lastSentSignature
+        val allowedByPolicy = forceForward || shouldForwardNow(direction, detailLine, distanceMeters, nowMs)
 
-        NavigationNotificationHelper.showNavigationNotification(
+        if (isDuplicate || !allowedByPolicy) {
+            val note = if (isDuplicate) "Sudah tampil di Band" else "Menunggu jeda update"
+            NavigationStateHolder.onNavigationTick(
+                direction = direction,
+                distance = distance,
+                distanceMeters = distanceMeters,
+                road = detailLine,
+                formatted = formatted,
+                forwardedToBand = false,
+                deliveryNote = note
+            )
+            return
+        }
+
+        val sent = NavigationNotificationHelper.showNavigationNotification(
             context = this,
-            title = formattedTitle,
-            body = formattedBody
+            title = formatted.title,
+            body = formatted.body
+        )
+
+        if (sent) {
+            lastSentSignature = signature
+            lastDirection = direction
+            lastRoad = detailLine
+            lastDistanceMeters = distanceMeters
+            lastSentAtMs = nowMs
+        }
+
+        NavigationStateHolder.onNavigationTick(
+            direction = direction,
+            distance = distance,
+            distanceMeters = distanceMeters,
+            road = detailLine,
+            formatted = formatted,
+            forwardedToBand = sent,
+            deliveryNote = if (sent) "Terkirim ke Band" else "Izin notifikasi belum aktif"
         )
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (sbn?.packageName != GOOGLE_MAPS_PACKAGE) return
-        lastSentText = null
-        lastDirection = null
-        lastRoad = null
-        lastDistanceMeters = null
-        lastSentAtMs = 0L
-        NavigationNotificationHelper.cancelNavigationNotification(this)
-    }
-
-    private fun shouldNotify(
+    private fun shouldForwardNow(
         direction: DirectionArt.Type,
         road: String,
         distanceMeters: Int?,
@@ -90,23 +166,42 @@ class MapsNotificationListener : NotificationListenerService() {
         if (direction != lastDirection) return true
         if (road.isNotEmpty() && road != lastRoad) return true
 
-        // Tetap kirim saat masuk titik belok kritis (<= 100 m atau <= 50 m)
+        // Tetap kirim seketika saat melewati titik mendekati belokan agar terasa responsif.
         val prevMeters = lastDistanceMeters
         if (distanceMeters != null && prevMeters != null) {
-            if (prevMeters > 100 && distanceMeters <= 100) return true
-            if (prevMeters > 50 && distanceMeters <= 50) return true
+            for (milestone in APPROACH_MILESTONES_METERS) {
+                if (prevMeters > milestone && distanceMeters <= milestone) {
+                    return true
+                }
+            }
         }
 
         val cooldownMs = NavPreferences.getCooldownSeconds(this) * 1_000L
         return cooldownMs <= 0L || (nowMs - lastSentAtMs) >= cooldownMs
     }
 
+    private fun resetCache() {
+        lastSentSignature = null
+        lastDirection = null
+        lastRoad = null
+        lastDistanceMeters = null
+        lastSentAtMs = 0L
+    }
+
     companion object {
         private const val GOOGLE_MAPS_PACKAGE = "com.google.android.apps.maps"
+        private val APPROACH_MILESTONES_METERS = intArrayOf(200, 100, 50, 20)
         private val DISTANCE_REGEX = Regex(
             """\b(\d+(?:[.,]\d+)?\s*(?:m|km|ft|mi|yd))\b""",
             RegexOption.IGNORE_CASE
         )
+
+        @Volatile
+        private var activeInstance: WeakReference<MapsNotificationListener>? = null
+
+        fun syncNow(forceForward: Boolean = false) {
+            activeInstance?.get()?.syncActiveMapsNotification(forceForward = forceForward)
+        }
 
         private fun extractDistance(source: String): String? =
             DISTANCE_REGEX.find(source)?.groupValues?.get(1)?.trim()

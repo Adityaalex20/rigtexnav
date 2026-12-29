@@ -3,40 +3,134 @@ package com.rigtex.nav
 import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 
 class MainActivity : AppCompatActivity() {
 
+    private data class SampleTurn(
+        val distance: String,
+        val direction: DirectionArt.Type,
+        val road: String
+    )
+
+    private lateinit var rootContainer: ViewGroup
+    private lateinit var tvMasterState: TextView
     private lateinit var switchForwarding: MaterialSwitch
-    private lateinit var tvPostNotifStatus: TextView
-    private lateinit var tvListenerStatus: TextView
-    private lateinit var tvBatteryStatus: TextView
-    private lateinit var tvStyleValue: TextView
-    private lateinit var tvAutoDismissValue: TextView
+
+    private lateinit var badgeLiveState: View
+    private lateinit var ivLiveStateIcon: ImageView
+    private lateinit var tvLiveStateLabel: TextView
+    private lateinit var tvLiveTimestamp: TextView
+    private lateinit var bandScreenContainer: View
+    private lateinit var tvBandTitle: TextView
+    private lateinit var tvBandArt: TextView
+    private lateinit var tvBandRoad: TextView
+    private lateinit var tvCockpitDistance: TextView
+    private lateinit var tvCockpitDirection: TextView
+    private lateinit var tvCockpitHint: TextView
+    private lateinit var btnTestBand: MaterialButton
+    private lateinit var btnSecondaryCockpit: MaterialButton
+
+    private lateinit var ivSetupSummaryIcon: ImageView
+    private lateinit var tvSetupSummaryTitle: TextView
+    private lateinit var tvSetupSummarySub: TextView
+    private lateinit var ivSetupChevron: ImageView
+    private lateinit var containerSetupItems: View
+    private lateinit var ivPostNotifIcon: ImageView
+    private lateinit var tvPostNotifDesc: TextView
+    private lateinit var btnRequestPostNotif: MaterialButton
+    private lateinit var ivListenerIcon: ImageView
+    private lateinit var tvListenerDesc: TextView
+    private lateinit var btnOpenListenerSettings: MaterialButton
+    private lateinit var ivBatteryIcon: ImageView
+    private lateinit var tvBatteryDesc: TextView
+    private lateinit var btnBatterySettings: MaterialButton
+
+    private lateinit var cardStyleColored: MaterialCardView
+    private lateinit var cardStyleWhite: MaterialCardView
+    private lateinit var cardStyleClean: MaterialCardView
+    private lateinit var tvStyleColoredLabel: TextView
+    private lateinit var tvStyleWhiteLabel: TextView
+    private lateinit var tvStyleCleanLabel: TextView
+
     private lateinit var tvCooldownValue: TextView
-    private var testSampleIndex = 0
+    private lateinit var btnCooldown1: MaterialButton
+    private lateinit var btnCooldown2: MaterialButton
+    private lateinit var btnCooldown5: MaterialButton
+    private lateinit var btnCooldownCustom: MaterialButton
+
+    private lateinit var tvAutoDismissValue: TextView
+    private lateinit var btnDismiss3: MaterialButton
+    private lateinit var btnDismiss5: MaterialButton
+    private lateinit var btnDismissKeep: MaterialButton
+    private lateinit var btnDismissCustom: MaterialButton
+
+    private lateinit var ivGuideChevron: ImageView
+    private lateinit var containerGuideBody: View
+
+    private val clockHandler = Handler(Looper.getMainLooper())
+    private var liveSnapshot: NavigationStateHolder.Snapshot = NavigationStateHolder.getSnapshot()
+    private var sampleIndex = 0
+    private var lastRenderedPreviewKey = ""
+    private var setupExpandedByUser: Boolean? = null
+    private var isGuideExpanded = false
+
+    private val samples = listOf(
+        SampleTurn("200 m", DirectionArt.Type.LEFT, "Jl. Jend. Sudirman"),
+        SampleTurn("150 m", DirectionArt.Type.RIGHT, "Jl. Gatot Subroto"),
+        SampleTurn("50 m", DirectionArt.Type.U_TURN, "Jl. Sudirman"),
+        SampleTurn("300 m", DirectionArt.Type.ROUNDABOUT, "Bundaran HI"),
+        SampleTurn("120 m", DirectionArt.Type.SLIGHT_LEFT, "Jl. MH Thamrin"),
+        SampleTurn("500 m", DirectionArt.Type.STRAIGHT, "Jl. Rasuna Said"),
+        SampleTurn("30 m", DirectionArt.Type.DESTINATION, "Tujuan di kanan")
+    )
+
+    private val stateListener: (NavigationStateHolder.Snapshot) -> Unit = { snapshot ->
+        liveSnapshot = snapshot
+        renderCockpit(animatePreview = true)
+    }
+
+    private val clockTicker = object : Runnable {
+        override fun run() {
+            if (liveSnapshot.isNavigating && liveSnapshot.lastUpdatedElapsedMs > 0L) {
+                tvLiveTimestamp.text = formatRelativeElapsed(liveSnapshot.lastUpdatedElapsedMs)
+            }
+            clockHandler.postDelayed(this, 1_000L)
+        }
+    }
 
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            updateStatusViews()
+            refreshAllViews(animateLayout = true)
             val message = if (granted) {
                 "Izin notifikasi diaktifkan"
             } else {
-                "Izin notifikasi ditolak"
+                "Izin notifikasi ditolak, buka Pengaturan Aplikasi jika perlu"
             }
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
@@ -46,99 +140,509 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         NavigationNotificationHelper.ensureChannel(this)
+        bindViews()
+        setupListeners()
+        refreshAllViews(animateLayout = false)
+    }
 
-        switchForwarding = findViewById(R.id.switchForwarding)
-        tvPostNotifStatus = findViewById(R.id.tvPostNotifStatus)
-        tvListenerStatus = findViewById(R.id.tvListenerStatus)
-        tvBatteryStatus = findViewById(R.id.tvBatteryStatus)
-        tvStyleValue = findViewById(R.id.tvStyleValue)
-        tvAutoDismissValue = findViewById(R.id.tvAutoDismissValue)
-        tvCooldownValue = findViewById(R.id.tvCooldownValue)
-
-        switchForwarding.isChecked = NavPreferences.isForwardingEnabled(this)
-        switchForwarding.setOnCheckedChangeListener { _, isChecked ->
-            NavPreferences.setForwardingEnabled(this, isChecked)
-            if (!isChecked) {
-                NavigationNotificationHelper.cancelNavigationNotification(this)
-            }
-        }
-
-        findViewById<MaterialButton>(R.id.btnRequestPostNotif).setOnClickListener {
-            handlePostNotificationPermission()
-        }
-
-        findViewById<MaterialButton>(R.id.btnOpenListenerSettings).setOnClickListener {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-
-        findViewById<MaterialButton>(R.id.btnBatterySettings).setOnClickListener {
-            openBatteryOptimizationSettings()
-        }
-
-        findViewById<View>(R.id.rowStyle).setOnClickListener {
-            cycleArrowStyle()
-        }
-
-        val rowAutoDismiss = findViewById<View>(R.id.rowAutoDismiss)
-        rowAutoDismiss.setOnClickListener {
-            NavPreferences.cycleAutoDismissSeconds(this)
-            updateStatusViews()
-        }
-        rowAutoDismiss.setOnLongClickListener {
-            showSecondsInputDialog(
-                title = "Durasi Auto-Hapus (detik)",
-                hint = "Masukkan angka detik (0 = Tetap Tampil)",
-                currentValue = NavPreferences.getAutoDismissSeconds(this)
-            ) { seconds ->
-                NavPreferences.setAutoDismissSeconds(this, seconds)
-                updateStatusViews()
-            }
-            true
-        }
-
-        val rowCooldown = findViewById<View>(R.id.rowCooldown)
-        rowCooldown.setOnClickListener {
-            NavPreferences.cycleCooldownSeconds(this)
-            updateStatusViews()
-        }
-        rowCooldown.setOnLongClickListener {
-            showSecondsInputDialog(
-                title = "Anti-Spam Jarak (detik)",
-                hint = "Masukkan jeda detik (0 = Tanpa Jeda)",
-                currentValue = NavPreferences.getCooldownSeconds(this)
-            ) { seconds ->
-                NavPreferences.setCooldownSeconds(this, seconds)
-                updateStatusViews()
-            }
-            true
-        }
-
-        findViewById<MaterialButton>(R.id.btnTestBand).setOnClickListener {
-            sendTestBandNotification()
-        }
-
-        updateStatusViews()
+    override fun onStart() {
+        super.onStart()
+        NavigationStateHolder.addListener(stateListener)
+        clockHandler.post(clockTicker)
     }
 
     override fun onResume() {
         super.onResume()
-        updateStatusViews()
+        MapsNotificationListener.syncNow(forceForward = false)
+        refreshAllViews(animateLayout = false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        NavigationStateHolder.removeListener(stateListener)
+        clockHandler.removeCallbacks(clockTicker)
+    }
+
+    private fun bindViews() {
+        rootContainer = findViewById(R.id.rootContainer)
+        tvMasterState = findViewById(R.id.tvMasterState)
+        switchForwarding = findViewById(R.id.switchForwarding)
+
+        badgeLiveState = findViewById(R.id.badgeLiveState)
+        ivLiveStateIcon = findViewById(R.id.ivLiveStateIcon)
+        tvLiveStateLabel = findViewById(R.id.tvLiveStateLabel)
+        tvLiveTimestamp = findViewById(R.id.tvLiveTimestamp)
+        bandScreenContainer = findViewById(R.id.bandScreenContainer)
+        tvBandTitle = findViewById(R.id.tvBandTitle)
+        tvBandArt = findViewById(R.id.tvBandArt)
+        tvBandRoad = findViewById(R.id.tvBandRoad)
+        tvCockpitDistance = findViewById(R.id.tvCockpitDistance)
+        tvCockpitDirection = findViewById(R.id.tvCockpitDirection)
+        tvCockpitHint = findViewById(R.id.tvCockpitHint)
+        btnTestBand = findViewById(R.id.btnTestBand)
+        btnSecondaryCockpit = findViewById(R.id.btnSecondaryCockpit)
+
+        ivSetupSummaryIcon = findViewById(R.id.ivSetupSummaryIcon)
+        tvSetupSummaryTitle = findViewById(R.id.tvSetupSummaryTitle)
+        tvSetupSummarySub = findViewById(R.id.tvSetupSummarySub)
+        ivSetupChevron = findViewById(R.id.ivSetupChevron)
+        containerSetupItems = findViewById(R.id.containerSetupItems)
+        ivPostNotifIcon = findViewById(R.id.ivPostNotifIcon)
+        tvPostNotifDesc = findViewById(R.id.tvPostNotifDesc)
+        btnRequestPostNotif = findViewById(R.id.btnRequestPostNotif)
+        ivListenerIcon = findViewById(R.id.ivListenerIcon)
+        tvListenerDesc = findViewById(R.id.tvListenerDesc)
+        btnOpenListenerSettings = findViewById(R.id.btnOpenListenerSettings)
+        ivBatteryIcon = findViewById(R.id.ivBatteryIcon)
+        tvBatteryDesc = findViewById(R.id.tvBatteryDesc)
+        btnBatterySettings = findViewById(R.id.btnBatterySettings)
+
+        cardStyleColored = findViewById(R.id.cardStyleColored)
+        cardStyleWhite = findViewById(R.id.cardStyleWhite)
+        cardStyleClean = findViewById(R.id.cardStyleClean)
+        tvStyleColoredLabel = findViewById(R.id.tvStyleColoredLabel)
+        tvStyleWhiteLabel = findViewById(R.id.tvStyleWhiteLabel)
+        tvStyleCleanLabel = findViewById(R.id.tvStyleCleanLabel)
+
+        tvCooldownValue = findViewById(R.id.tvCooldownValue)
+        btnCooldown1 = findViewById(R.id.btnCooldown1)
+        btnCooldown2 = findViewById(R.id.btnCooldown2)
+        btnCooldown5 = findViewById(R.id.btnCooldown5)
+        btnCooldownCustom = findViewById(R.id.btnCooldownCustom)
+
+        tvAutoDismissValue = findViewById(R.id.tvAutoDismissValue)
+        btnDismiss3 = findViewById(R.id.btnDismiss3)
+        btnDismiss5 = findViewById(R.id.btnDismiss5)
+        btnDismissKeep = findViewById(R.id.btnDismissKeep)
+        btnDismissCustom = findViewById(R.id.btnDismissCustom)
+
+        ivGuideChevron = findViewById(R.id.ivGuideChevron)
+        containerGuideBody = findViewById(R.id.containerGuideBody)
+    }
+
+    private fun setupListeners() {
+        switchForwarding.isChecked = NavPreferences.isForwardingEnabled(this)
+        switchForwarding.setOnCheckedChangeListener { _, isChecked ->
+            NavPreferences.setForwardingEnabled(this, isChecked)
+            if (isChecked) {
+                MapsNotificationListener.syncNow(forceForward = true)
+            } else {
+                NavigationNotificationHelper.cancelNavigationNotification(this)
+            }
+            refreshAllViews(animateLayout = true)
+        }
+
+        btnTestBand.setOnClickListener { sendTestBandNotification() }
+
+        btnSecondaryCockpit.setOnClickListener {
+            if (liveSnapshot.isNavigating) {
+                MapsNotificationListener.syncNow(forceForward = true)
+                Toast.makeText(this, "Menyinkronkan rute aktif ke Band", Toast.LENGTH_SHORT).show()
+            } else {
+                sampleIndex = (sampleIndex + 1) % samples.size
+                renderCockpit(animatePreview = true)
+            }
+        }
+
+        findViewById<View>(R.id.headerSetupChecklist).setOnClickListener {
+            val currentlyVisible = containerSetupItems.visibility == View.VISIBLE
+            setupExpandedByUser = !currentlyVisible
+            applySetupExpansion(expanded = !currentlyVisible, animateLayout = true)
+        }
+
+        btnRequestPostNotif.setOnClickListener { handlePostNotificationPermission() }
+        btnOpenListenerSettings.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        btnBatterySettings.setOnClickListener { openBatteryOptimizationSettings() }
+
+        cardStyleColored.setOnClickListener { selectArrowStyle(DirectionArt.Style.COLORED_POSITIONED) }
+        cardStyleWhite.setOnClickListener { selectArrowStyle(DirectionArt.Style.WHITE_POSITIONED) }
+        cardStyleClean.setOnClickListener { selectArrowStyle(DirectionArt.Style.CLEAN_EMOJI) }
+
+        btnCooldown1.setOnClickListener { updateCooldown(1) }
+        btnCooldown2.setOnClickListener { updateCooldown(2) }
+        btnCooldown5.setOnClickListener { updateCooldown(5) }
+        btnCooldownCustom.setOnClickListener {
+            showSecondsInputDialog(
+                title = "Jeda Update Band (detik)",
+                hint = "Isi 0 untuk instan tanpa jeda, atau 1 sampai 300 detik",
+                currentValue = NavPreferences.getCooldownSeconds(this)
+            ) { seconds -> updateCooldown(seconds) }
+        }
+
+        btnDismiss3.setOnClickListener { updateAutoDismiss(3) }
+        btnDismiss5.setOnClickListener { updateAutoDismiss(5) }
+        btnDismissKeep.setOnClickListener { updateAutoDismiss(0) }
+        btnDismissCustom.setOnClickListener {
+            showSecondsInputDialog(
+                title = "Auto-Hapus Notifikasi (detik)",
+                hint = "Isi 0 agar notifikasi tetap tampil, atau 1 sampai 300 detik",
+                currentValue = NavPreferences.getAutoDismissSeconds(this)
+            ) { seconds -> updateAutoDismiss(seconds) }
+        }
+
+        findViewById<View>(R.id.headerGuide).setOnClickListener {
+            isGuideExpanded = !isGuideExpanded
+            if (areAnimationsEnabled()) {
+                TransitionManager.beginDelayedTransition(
+                    rootContainer,
+                    AutoTransition().setDuration(180L)
+                )
+            }
+            containerGuideBody.visibility = if (isGuideExpanded) View.VISIBLE else View.GONE
+            rotateChevron(ivGuideChevron, isGuideExpanded)
+        }
+    }
+
+    private fun selectArrowStyle(style: DirectionArt.Style) {
+        DirectionArt.setSelectedStyle(this, style)
+        NavigationStateHolder.refreshStyle(style)
+        renderStyleSelector()
+        renderCockpit(animatePreview = true)
+    }
+
+    private fun updateCooldown(seconds: Int) {
+        NavPreferences.setCooldownSeconds(this, seconds)
+        renderCooldownSelector()
+    }
+
+    private fun updateAutoDismiss(seconds: Int) {
+        NavPreferences.setAutoDismissSeconds(this, seconds)
+        renderAutoDismissSelector()
+    }
+
+    private fun refreshAllViews(animateLayout: Boolean) {
+        val enabled = NavPreferences.isForwardingEnabled(this)
+        if (switchForwarding.isChecked != enabled) {
+            switchForwarding.isChecked = enabled
+        }
+        tvMasterState.text = if (enabled) "Aktif" else "Mati"
+        tvMasterState.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (enabled) R.color.accent_amber else R.color.text_secondary
+            )
+        )
+
+        renderSetupChecklist(animateLayout)
+        renderStyleSelector()
+        renderCooldownSelector()
+        renderAutoDismissSelector()
+        renderCockpit(animatePreview = false)
+    }
+
+    private fun renderCockpit(animatePreview: Boolean) {
+        val forwardingEnabled = NavPreferences.isForwardingEnabled(this)
+        val postGranted = NavigationNotificationHelper.hasPostNotificationPermission(this)
+        val listenerEnabled = isNotificationListenerEnabled()
+        val snap = liveSnapshot
+
+        val isReady = postGranted && listenerEnabled
+        when {
+            !isReady -> {
+                setLiveBadge(
+                    label = "Butuh izin",
+                    iconRes = R.drawable.ic_alert_circle,
+                    textColorRes = R.color.status_warn,
+                    bgColorRes = R.color.status_warn_tint
+                )
+                tvLiveTimestamp.text = "Setup belum selesai"
+            }
+            !forwardingEnabled -> {
+                setLiveBadge(
+                    label = "Penerusan mati",
+                    iconRes = R.drawable.ic_alert_circle,
+                    textColorRes = R.color.text_secondary,
+                    bgColorRes = R.color.bg_surface_alt
+                )
+                tvLiveTimestamp.text = "Pratinjau"
+            }
+            snap.isNavigating -> {
+                setLiveBadge(
+                    label = "Live Maps",
+                    iconRes = R.drawable.ic_check_circle,
+                    textColorRes = R.color.status_ok,
+                    bgColorRes = R.color.status_ok_tint
+                )
+                tvLiveTimestamp.text = if (snap.lastUpdatedElapsedMs > 0L) {
+                    formatRelativeElapsed(snap.lastUpdatedElapsedMs)
+                } else {
+                    "Aktif"
+                }
+            }
+            !snap.listenerConnected -> {
+                setLiveBadge(
+                    label = "Menyambung...",
+                    iconRes = R.drawable.ic_alert_circle,
+                    textColorRes = R.color.accent_amber,
+                    bgColorRes = R.color.accent_amber_tint
+                )
+                tvLiveTimestamp.text = "Cek Akses Notif"
+            }
+            else -> {
+                setLiveBadge(
+                    label = "Siaga",
+                    iconRes = R.drawable.ic_check_circle,
+                    textColorRes = R.color.status_ok,
+                    bgColorRes = R.color.status_ok_tint
+                )
+                tvLiveTimestamp.text = "Menunggu Maps"
+            }
+        }
+
+        val previewKey: String
+        if (snap.isNavigating) {
+            previewKey = "${snap.formattedTitle}|${snap.formattedArt}|${snap.formattedRoad}"
+            tvBandTitle.text = snap.formattedTitle
+            tvBandArt.text = snap.formattedArt
+            tvBandRoad.text = snap.formattedRoad.ifBlank { "Google Maps" }
+            tvCockpitDistance.text = snap.distance ?: "Aktif"
+            tvCockpitDirection.text = snap.direction.shortLabel
+            tvCockpitHint.text = buildString {
+                if (snap.formattedRoad.isNotBlank()) {
+                    append(snap.formattedRoad)
+                    append("\n")
+                }
+                append(snap.deliveryNote.ifBlank { "Terpantau realtime" })
+            }
+            btnSecondaryCockpit.text = "Sinkronkan Ulang"
+        } else {
+            val sample = samples[sampleIndex % samples.size]
+            val formatted = DirectionArt.formatParts(
+                context = this,
+                distance = sample.distance,
+                direction = sample.direction,
+                roadOrDetail = sample.road
+            )
+            previewKey = "${formatted.title}|${formatted.art}|${formatted.shortRoad}"
+            tvBandTitle.text = formatted.title
+            tvBandArt.text = formatted.art
+            tvBandRoad.text = formatted.shortRoad
+            tvCockpitDistance.text = sample.distance
+            tvCockpitDirection.text = sample.direction.shortLabel
+            tvCockpitHint.text = when {
+                !isReady -> "Selesaikan checklist izin di bawah agar navigasi Google Maps terbaca."
+                !forwardingEnabled -> "Nyalakan sakelar Aktif di kanan atas untuk meneruskan arah ke Band."
+                else -> "Mulai navigasi di Google Maps untuk tampil live, atau uji lewat tombol di bawah."
+            }
+            btnSecondaryCockpit.text = "Ganti Contoh Arah"
+        }
+
+        if (animatePreview && previewKey != lastRenderedPreviewKey && areAnimationsEnabled()) {
+            bandScreenContainer.animate().cancel()
+            bandScreenContainer.alpha = 0.72f
+            bandScreenContainer.translationY = 6f
+            bandScreenContainer.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(150L)
+                .start()
+        }
+        lastRenderedPreviewKey = previewKey
+    }
+
+    private fun setLiveBadge(label: String, iconRes: Int, textColorRes: Int, bgColorRes: Int) {
+        tvLiveStateLabel.text = label
+        tvLiveStateLabel.setTextColor(ContextCompat.getColor(this, textColorRes))
+        ivLiveStateIcon.setImageResource(iconRes)
+        ivLiveStateIcon.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, textColorRes)
+        )
+        badgeLiveState.backgroundTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, bgColorRes)
+        )
+    }
+
+    private fun renderSetupChecklist(animateLayout: Boolean) {
+        val postGranted = NavigationNotificationHelper.hasPostNotificationPermission(this)
+        val listenerEnabled = isNotificationListenerEnabled()
+        val batteryUnrestricted = isIgnoringBatteryOptimizations()
+
+        val readyCount = listOf(postGranted, listenerEnabled, batteryUnrestricted).count { it }
+        val allReady = readyCount == 3
+
+        ivSetupSummaryIcon.setImageResource(
+            if (allReady) R.drawable.ic_check_circle else R.drawable.ic_alert_circle
+        )
+        tvSetupSummaryTitle.text = if (allReady) {
+            "Semua izin siap (3/3)"
+        } else {
+            "Lengkapi izin ($readyCount/3)"
+        }
+        tvSetupSummarySub.text = if (allReady) {
+            "Ketuk untuk memeriksa ulang izin atau baterai"
+        } else {
+            "Aktifkan item yang belum siap agar realtime lancar"
+        }
+
+        bindPermissionRow(
+            granted = postGranted,
+            icon = ivPostNotifIcon,
+            desc = tvPostNotifDesc,
+            button = btnRequestPostNotif,
+            okDesc = "Aktif, siap kirim ke Huawei Health",
+            missingDesc = "Diperlukan untuk mengirim panah ke Band",
+            actionText = "Izinkan"
+        )
+        bindPermissionRow(
+            granted = listenerEnabled,
+            icon = ivListenerIcon,
+            desc = tvListenerDesc,
+            button = btnOpenListenerSettings,
+            okDesc = "Aktif, membaca rute Google Maps",
+            missingDesc = "Pilih RIGTEXNAV di daftar Akses Notifikasi",
+            actionText = "Buka"
+        )
+        bindPermissionRow(
+            granted = batteryUnrestricted,
+            icon = ivBatteryIcon,
+            desc = tvBatteryDesc,
+            button = btnBatterySettings,
+            okDesc = "Tanpa pembatasan baterai",
+            missingDesc = "Atur Tanpa Pembatasan agar tidak mati di latar",
+            actionText = "Atur"
+        )
+
+        val shouldExpand = setupExpandedByUser ?: !allReady
+        applySetupExpansion(expanded = shouldExpand, animateLayout = animateLayout)
+    }
+
+    private fun applySetupExpansion(expanded: Boolean, animateLayout: Boolean) {
+        if (animateLayout && areAnimationsEnabled()) {
+            TransitionManager.beginDelayedTransition(
+                rootContainer,
+                AutoTransition().setDuration(180L)
+            )
+        }
+        containerSetupItems.visibility = if (expanded) View.VISIBLE else View.GONE
+        rotateChevron(ivSetupChevron, expanded)
+    }
+
+    private fun bindPermissionRow(
+        granted: Boolean,
+        icon: ImageView,
+        desc: TextView,
+        button: MaterialButton,
+        okDesc: String,
+        missingDesc: String,
+        actionText: String
+    ) {
+        icon.setImageResource(if (granted) R.drawable.ic_check_circle else R.drawable.ic_alert_circle)
+        desc.text = if (granted) okDesc else missingDesc
+        button.text = if (granted) "Aktif" else actionText
+        val strokeColor = ContextCompat.getColor(
+            this,
+            if (granted) R.color.border_subtle else R.color.accent_amber
+        )
+        val textColor = ContextCompat.getColor(
+            this,
+            if (granted) R.color.status_ok else R.color.accent_amber
+        )
+        button.strokeColor = ColorStateList.valueOf(strokeColor)
+        button.setTextColor(textColor)
+    }
+
+    private fun renderStyleSelector() {
+        val current = DirectionArt.getSelectedStyle(this)
+        styleOptionCard(cardStyleColored, tvStyleColoredLabel, current == DirectionArt.Style.COLORED_POSITIONED)
+        styleOptionCard(cardStyleWhite, tvStyleWhiteLabel, current == DirectionArt.Style.WHITE_POSITIONED)
+        styleOptionCard(cardStyleClean, tvStyleCleanLabel, current == DirectionArt.Style.CLEAN_EMOJI)
+    }
+
+    private fun styleOptionCard(card: MaterialCardView, label: TextView, selected: Boolean) {
+        val density = resources.displayMetrics.density
+        card.setCardBackgroundColor(
+            ContextCompat.getColor(
+                this,
+                if (selected) R.color.accent_amber_tint else R.color.bg_surface
+            )
+        )
+        card.strokeColor = ContextCompat.getColor(
+            this,
+            if (selected) R.color.accent_amber else R.color.border_control
+        )
+        card.strokeWidth = ((if (selected) 2 else 1) * density).toInt()
+        label.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (selected) R.color.accent_amber else R.color.text_primary
+            )
+        )
+    }
+
+    private fun renderCooldownSelector() {
+        val current = NavPreferences.getCooldownSeconds(this)
+        tvCooldownValue.text = NavPreferences.formatCooldownLabel(current)
+
+        val isCustom = current !in listOf(1, 2, 5)
+        btnCooldownCustom.text = if (isCustom) {
+            if (current == 0) "Instan · 0 dtk" else "Kustom · $current dtk"
+        } else {
+            "Atur Angka..."
+        }
+
+        stylePresetButton(btnCooldown1, current == 1)
+        stylePresetButton(btnCooldown2, current == 2)
+        stylePresetButton(btnCooldown5, current == 5)
+        stylePresetButton(btnCooldownCustom, isCustom)
+    }
+
+    private fun renderAutoDismissSelector() {
+        val current = NavPreferences.getAutoDismissSeconds(this)
+        tvAutoDismissValue.text = NavPreferences.formatAutoDismissLabel(current)
+
+        val isCustom = current !in listOf(3, 5, 0)
+        btnDismissCustom.text = if (isCustom) "Kustom · $current dtk" else "Atur Angka..."
+
+        stylePresetButton(btnDismiss3, current == 3)
+        stylePresetButton(btnDismiss5, current == 5)
+        stylePresetButton(btnDismissKeep, current == 0)
+        stylePresetButton(btnDismissCustom, isCustom)
+    }
+
+    private fun stylePresetButton(button: MaterialButton, selected: Boolean) {
+        val bgColor = ContextCompat.getColor(
+            this,
+            if (selected) R.color.accent_amber_tint else R.color.bg_surface_alt
+        )
+        val strokeColor = ContextCompat.getColor(
+            this,
+            if (selected) R.color.accent_amber else R.color.border_control
+        )
+        val textColor = ContextCompat.getColor(
+            this,
+            if (selected) R.color.accent_amber else R.color.text_primary
+        )
+        button.backgroundTintList = ColorStateList.valueOf(bgColor)
+        button.strokeColor = ColorStateList.valueOf(strokeColor)
+        button.setTextColor(textColor)
     }
 
     private fun handlePostNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(this, "Izin notifikasi sudah aktif otomatis", Toast.LENGTH_SHORT).show()
-            updateStatusViews()
+            refreshAllViews(animateLayout = false)
             return
         }
 
         if (NavigationNotificationHelper.hasPostNotificationPermission(this)) {
-            Toast.makeText(this, "Izin notifikasi sudah diberikan", Toast.LENGTH_SHORT).show()
-            updateStatusViews()
+            openAppNotificationSettings()
             return
         }
 
         requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun openAppNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        if (intent.resolveActivity(packageManager) != null) {
+            startActivity(intent)
+        } else {
+            openAppDetailsSettings()
+        }
     }
 
     private fun openBatteryOptimizationSettings() {
@@ -146,9 +650,21 @@ class MainActivity : AppCompatActivity() {
         if (intent.resolveActivity(packageManager) != null) {
             startActivity(intent)
         } else {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun openAppDetailsSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", packageName, null)
+        )
+        if (intent.resolveActivity(packageManager) != null) {
+            startActivity(intent)
+        } else {
             Toast.makeText(
                 this,
-                "Buka Pengaturan Baterai HP dan pilih Tanpa Pembatasan untuk RIGTEXNAV",
+                "Buka Pengaturan HP > Aplikasi > RIGTEXNAV",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -158,58 +674,43 @@ class MainActivity : AppCompatActivity() {
         if (!NavigationNotificationHelper.hasPostNotificationPermission(this)) {
             Toast.makeText(
                 this,
-                "Aktifkan izin notifikasi terlebih dahulu",
+                "Aktifkan Izin Notifikasi terlebih dahulu",
                 Toast.LENGTH_SHORT
             ).show()
+            setupExpandedByUser = true
+            applySetupExpansion(expanded = true, animateLayout = true)
             return
         }
 
-        val samples = listOf(
-            Triple("200 m", DirectionArt.Type.LEFT, "Jl. Jend. Sudirman"),
-            Triple("50 m", DirectionArt.Type.U_TURN, "Jl. Sudirman"),
-            Triple("300 m", DirectionArt.Type.ROUNDABOUT, "Jl. Merdeka"),
-            Triple("150 m", DirectionArt.Type.RIGHT, "Jl. Gatot Subroto"),
-            Triple("500 m", DirectionArt.Type.STRAIGHT, "Jl. Thamrin")
-        )
-        val (distance, direction, road) = samples[testSampleIndex % samples.size]
-        testSampleIndex++
+        val snap = liveSnapshot
+        val formatted = if (snap.isNavigating) {
+            DirectionArt.formatParts(
+                context = this,
+                distance = snap.distance,
+                direction = snap.direction,
+                roadOrDetail = snap.road
+            )
+        } else {
+            val sample = samples[sampleIndex % samples.size]
+            DirectionArt.formatParts(
+                context = this,
+                distance = sample.distance,
+                direction = sample.direction,
+                roadOrDetail = sample.road
+            )
+        }
 
-        val (title, body) = DirectionArt.formatNotification(
-            context = this,
-            distance = distance,
-            direction = direction,
-            roadOrDetail = road
-        )
         val sent = NavigationNotificationHelper.showNavigationNotification(
             context = this,
-            title = title,
-            body = body
+            title = formatted.title,
+            body = formatted.body
         )
-
         val message = if (sent) {
             "Notifikasi tes dikirim ke Huawei Band 11 Pro"
         } else {
             "Gagal mengirim notifikasi tes"
         }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-    }
-
-    private fun updateStatusViews() {
-        val postGranted = NavigationNotificationHelper.hasPostNotificationPermission(this)
-        val listenerEnabled = isNotificationListenerEnabled()
-        val batteryUnrestricted = isIgnoringBatteryOptimizations()
-
-        tvPostNotifStatus.text = if (postGranted) "Aktif ✓" else "Belum Aktif ✕"
-        tvListenerStatus.text = if (listenerEnabled) "Aktif ✓" else "Belum Aktif ✕"
-        tvBatteryStatus.text = if (batteryUnrestricted) "Tanpa Batas ✓" else "Dibatasi ✕"
-
-        tvStyleValue.text = DirectionArt.getSelectedStyle(this).label
-        tvAutoDismissValue.text = NavPreferences.formatAutoDismissLabel(
-            NavPreferences.getAutoDismissSeconds(this)
-        )
-        tvCooldownValue.text = NavPreferences.formatCooldownLabel(
-            NavPreferences.getCooldownSeconds(this)
-        )
     }
 
     private fun showSecondsInputDialog(
@@ -223,9 +724,11 @@ class MainActivity : AppCompatActivity() {
 
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            this.hint = hint
+            this.hint = "0 sampai 300"
             setText(currentValue.toString())
             setSelection(text.length)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(context, R.color.text_secondary))
         }
 
         val container = FrameLayout(this).apply {
@@ -249,13 +752,35 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun cycleArrowStyle() {
-        val styles = DirectionArt.Style.entries
-        val current = DirectionArt.getSelectedStyle(this)
-        val next = styles[(styles.indexOf(current) + 1) % styles.size]
-        DirectionArt.setSelectedStyle(this, next)
-        updateStatusViews()
-        sendTestBandNotification()
+    private fun rotateChevron(chevron: ImageView, expanded: Boolean) {
+        val target = if (expanded) 180f else 0f
+        if (areAnimationsEnabled()) {
+            chevron.animate().rotation(target).setDuration(160L).start()
+        } else {
+            chevron.rotation = target
+        }
+    }
+
+    private fun areAnimationsEnabled(): Boolean {
+        val scale = try {
+            Settings.Global.getFloat(
+                contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+        } catch (_: Exception) {
+            1f
+        }
+        return scale > 0f
+    }
+
+    private fun formatRelativeElapsed(elapsedMs: Long): String {
+        val diffSec = ((SystemClock.elapsedRealtime() - elapsedMs) / 1_000L).coerceAtLeast(0L)
+        return when {
+            diffSec < 2L -> "Baru saja"
+            diffSec < 60L -> "$diffSec dtk lalu"
+            else -> "${diffSec / 60L} mnt lalu"
+        }
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {

@@ -13,10 +13,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
-/**
- * Helper untuk membuat Notification Channel `rigtexnav_channel` serta mengirim dan
- * menghapus notifikasi navigasi agar diteruskan oleh Huawei Health ke Huawei Band 11 Pro.
- */
 object NavigationNotificationHelper {
 
     const val CHANNEL_ID = "rigtexnav_channel"
@@ -54,6 +50,7 @@ object NavigationNotificationHelper {
         if (!hasPostNotificationPermission(context)) return false
         ensureChannel(context)
 
+        // setOnlyAlertOnce(false) memastikan Huawei Health meneruskan tiap pembaruan belokan ke Band.
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nav_arrow)
             .setContentTitle(title)
@@ -61,6 +58,8 @@ object NavigationNotificationHelper {
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOnlyAlertOnce(false)
+            .setWhen(System.currentTimeMillis())
             .setAutoCancel(false)
 
         if (body.isNotEmpty()) {

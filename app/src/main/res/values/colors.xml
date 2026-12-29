@@ -1,4 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_bg">#111827</color>
+    <color name="ic_launcher_bg">#090B0E</color>
+
+    <color name="bg_canvas">#090B0E</color>
+    <color name="bg_surface">#12161C</color>
+    <color name="bg_surface_alt">#1C222B</color>
+    <color name="bg_band_screen">#000000</color>
+
+    <color name="border_subtle">#262F3D</color>
+    <color name="border_control">#64748B</color>
+    <color name="border_band_bezel">#3B4656</color>
+
+    <color name="text_primary">#F3F6FA</color>
+    <color name="text_secondary">#A6B3C4</color>
+
+    <color name="accent_amber">#F5B700</color>
+    <color name="accent_amber_tint">#26200D</color>
+    <color name="on_accent_amber">#090B0E</color>
+
+    <color name="status_ok">#4ADE80</color>
+    <color name="status_ok_tint">#0E2418</color>
+    <color name="status_warn">#FB923C</color>
+    <color name="status_warn_tint">#2A180D</color>
 </resources>
