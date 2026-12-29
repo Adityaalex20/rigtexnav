@@ -14,9 +14,11 @@ object NavigationStateHolder {
         val distance: String? = null,
         val distanceMeters: Int? = null,
         val road: String = "",
+        val etaSummary: String = "",
         val formattedTitle: String = "",
         val formattedArt: String = "",
         val formattedRoad: String = "",
+        val formattedEta: String = "",
         val lastUpdatedElapsedMs: Long = 0L,
         val lastForwardedElapsedMs: Long = 0L,
         val forwardedCount: Int = 0,
@@ -60,6 +62,7 @@ object NavigationStateHolder {
         distance: String?,
         distanceMeters: Int?,
         road: String,
+        etaSummary: String,
         formatted: DirectionArt.FormattedNav,
         forwardedToBand: Boolean,
         deliveryNote: String
@@ -73,9 +76,11 @@ object NavigationStateHolder {
                 distance = distance,
                 distanceMeters = distanceMeters,
                 road = road,
+                etaSummary = etaSummary,
                 formattedTitle = formatted.title,
                 formattedArt = formatted.art,
                 formattedRoad = formatted.shortRoad,
+                formattedEta = formatted.shortEta,
                 lastUpdatedElapsedMs = now,
                 lastForwardedElapsedMs = if (forwardedToBand) now else lastForwardedElapsedMs,
                 forwardedCount = if (forwardedToBand) forwardedCount + 1 else forwardedCount,
@@ -84,20 +89,22 @@ object NavigationStateHolder {
         }
     }
 
-    fun refreshStyle(style: DirectionArt.Style) {
+    fun refreshFormatting(style: DirectionArt.Style, showEta: Boolean) {
         val snap = current
         if (!snap.isNavigating) return
         val formatted = DirectionArt.formatParts(
             style = style,
             distance = snap.distance,
             direction = snap.direction,
-            roadOrDetail = snap.road
+            roadOrDetail = snap.road,
+            etaSummary = if (showEta) snap.etaSummary else ""
         )
         update {
             copy(
                 formattedTitle = formatted.title,
                 formattedArt = formatted.art,
-                formattedRoad = formatted.shortRoad
+                formattedRoad = formatted.shortRoad,
+                formattedEta = formatted.shortEta
             )
         }
     }
@@ -110,9 +117,11 @@ object NavigationStateHolder {
                 distance = null,
                 distanceMeters = null,
                 road = "",
+                etaSummary = "",
                 formattedTitle = "",
                 formattedArt = "",
                 formattedRoad = "",
+                formattedEta = "",
                 lastUpdatedElapsedMs = 0L,
                 deliveryNote = ""
             )

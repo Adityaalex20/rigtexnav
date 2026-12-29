@@ -35,7 +35,8 @@ class MainActivity : AppCompatActivity() {
     private data class SampleTurn(
         val distance: String,
         val direction: DirectionArt.Type,
-        val road: String
+        val road: String,
+        val etaSummary: String
     )
 
     private lateinit var rootContainer: ViewGroup
@@ -50,8 +51,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvBandTitle: TextView
     private lateinit var tvBandArt: TextView
     private lateinit var tvBandRoad: TextView
+    private lateinit var tvBandEta: TextView
     private lateinit var tvCockpitDistance: TextView
     private lateinit var tvCockpitDirection: TextView
+    private lateinit var tvCockpitEta: TextView
     private lateinit var tvCockpitHint: TextView
     private lateinit var btnTestBand: MaterialButton
     private lateinit var btnSecondaryCockpit: MaterialButton
@@ -89,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnDismiss5: MaterialButton
     private lateinit var btnDismissKeep: MaterialButton
     private lateinit var btnDismissCustom: MaterialButton
+    private lateinit var switchShowEta: MaterialSwitch
 
     private lateinit var ivGuideChevron: ImageView
     private lateinit var containerGuideBody: View
@@ -101,13 +105,13 @@ class MainActivity : AppCompatActivity() {
     private var isGuideExpanded = false
 
     private val samples = listOf(
-        SampleTurn("200 m", DirectionArt.Type.LEFT, "Jl. Jend. Sudirman"),
-        SampleTurn("150 m", DirectionArt.Type.RIGHT, "Jl. Gatot Subroto"),
-        SampleTurn("50 m", DirectionArt.Type.U_TURN, "Jl. Sudirman"),
-        SampleTurn("300 m", DirectionArt.Type.ROUNDABOUT, "Bundaran HI"),
-        SampleTurn("120 m", DirectionArt.Type.SLIGHT_LEFT, "Jl. MH Thamrin"),
-        SampleTurn("500 m", DirectionArt.Type.STRAIGHT, "Jl. Rasuna Said"),
-        SampleTurn("30 m", DirectionArt.Type.DESTINATION, "Tujuan di kanan")
+        SampleTurn("2,9 km", DirectionArt.Type.U_TURN, "Jalan Jogja - Solo", "15 mnt · 5,5 km · 08.23"),
+        SampleTurn("200 m", DirectionArt.Type.LEFT, "Jl. Jend. Sudirman", "12 mnt · 4,2 km · 08.20"),
+        SampleTurn("150 m", DirectionArt.Type.RIGHT, "Jl. Gatot Subroto", "8 mnt · 2,8 km · 08.16"),
+        SampleTurn("300 m", DirectionArt.Type.ROUNDABOUT, "Bundaran HI", "6 mnt · 1,9 km · 08.14"),
+        SampleTurn("120 m", DirectionArt.Type.SLIGHT_LEFT, "Jl. MH Thamrin", "4 mnt · 1,1 km · 08.12"),
+        SampleTurn("500 m", DirectionArt.Type.STRAIGHT, "Jl. Rasuna Said", "18 mnt · 7,4 km · 08.26"),
+        SampleTurn("30 m", DirectionArt.Type.DESTINATION, "Tujuan di kanan", "1 mnt · 30 m · 08.09")
     )
 
     private val stateListener: (NavigationStateHolder.Snapshot) -> Unit = { snapshot ->
@@ -176,8 +180,10 @@ class MainActivity : AppCompatActivity() {
         tvBandTitle = findViewById(R.id.tvBandTitle)
         tvBandArt = findViewById(R.id.tvBandArt)
         tvBandRoad = findViewById(R.id.tvBandRoad)
+        tvBandEta = findViewById(R.id.tvBandEta)
         tvCockpitDistance = findViewById(R.id.tvCockpitDistance)
         tvCockpitDirection = findViewById(R.id.tvCockpitDirection)
+        tvCockpitEta = findViewById(R.id.tvCockpitEta)
         tvCockpitHint = findViewById(R.id.tvCockpitHint)
         btnTestBand = findViewById(R.id.btnTestBand)
         btnSecondaryCockpit = findViewById(R.id.btnSecondaryCockpit)
@@ -215,6 +221,7 @@ class MainActivity : AppCompatActivity() {
         btnDismiss5 = findViewById(R.id.btnDismiss5)
         btnDismissKeep = findViewById(R.id.btnDismissKeep)
         btnDismissCustom = findViewById(R.id.btnDismissCustom)
+        switchShowEta = findViewById(R.id.switchShowEta)
 
         ivGuideChevron = findViewById(R.id.ivGuideChevron)
         containerGuideBody = findViewById(R.id.containerGuideBody)
@@ -282,6 +289,16 @@ class MainActivity : AppCompatActivity() {
             ) { seconds -> updateAutoDismiss(seconds) }
         }
 
+        switchShowEta.isChecked = NavPreferences.isShowEtaEnabled(this)
+        switchShowEta.setOnCheckedChangeListener { _, isChecked ->
+            NavPreferences.setShowEtaEnabled(this, isChecked)
+            NavigationStateHolder.refreshFormatting(
+                style = DirectionArt.getSelectedStyle(this),
+                showEta = isChecked
+            )
+            renderCockpit(animatePreview = true)
+        }
+
         findViewById<View>(R.id.headerGuide).setOnClickListener {
             isGuideExpanded = !isGuideExpanded
             if (areAnimationsEnabled()) {
@@ -297,7 +314,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectArrowStyle(style: DirectionArt.Style) {
         DirectionArt.setSelectedStyle(this, style)
-        NavigationStateHolder.refreshStyle(style)
+        NavigationStateHolder.refreshFormatting(
+            style = style,
+            showEta = NavPreferences.isShowEtaEnabled(this)
+        )
         renderStyleSelector()
         renderCockpit(animatePreview = true)
     }
@@ -316,6 +336,10 @@ class MainActivity : AppCompatActivity() {
         val enabled = NavPreferences.isForwardingEnabled(this)
         if (switchForwarding.isChecked != enabled) {
             switchForwarding.isChecked = enabled
+        }
+        val showEta = NavPreferences.isShowEtaEnabled(this)
+        if (switchShowEta.isChecked != showEta) {
+            switchShowEta.isChecked = showEta
         }
         tvMasterState.text = if (enabled) "Aktif" else "Mati"
         tvMasterState.setTextColor(
@@ -393,10 +417,11 @@ class MainActivity : AppCompatActivity() {
 
         val previewKey: String
         if (snap.isNavigating) {
-            previewKey = "${snap.formattedTitle}|${snap.formattedArt}|${snap.formattedRoad}"
+            previewKey = "${snap.formattedTitle}|${snap.formattedArt}|${snap.formattedRoad}|${snap.formattedEta}"
             tvBandTitle.text = snap.formattedTitle
             tvBandArt.text = snap.formattedArt
             tvBandRoad.text = snap.formattedRoad.ifBlank { "Google Maps" }
+            applyEtaText(snap.formattedEta)
             tvCockpitDistance.text = snap.distance ?: "Aktif"
             tvCockpitDirection.text = snap.direction.shortLabel
             tvCockpitHint.text = buildString {
@@ -413,12 +438,14 @@ class MainActivity : AppCompatActivity() {
                 context = this,
                 distance = sample.distance,
                 direction = sample.direction,
-                roadOrDetail = sample.road
+                roadOrDetail = sample.road,
+                etaSummary = sample.etaSummary
             )
-            previewKey = "${formatted.title}|${formatted.art}|${formatted.shortRoad}"
+            previewKey = "${formatted.title}|${formatted.art}|${formatted.shortRoad}|${formatted.shortEta}"
             tvBandTitle.text = formatted.title
             tvBandArt.text = formatted.art
             tvBandRoad.text = formatted.shortRoad
+            applyEtaText(formatted.shortEta)
             tvCockpitDistance.text = sample.distance
             tvCockpitDirection.text = sample.direction.shortLabel
             tvCockpitHint.text = when {
@@ -440,6 +467,16 @@ class MainActivity : AppCompatActivity() {
                 .start()
         }
         lastRenderedPreviewKey = previewKey
+    }
+
+    private fun applyEtaText(eta: String) {
+        val visible = eta.isNotBlank()
+        tvBandEta.visibility = if (visible) View.VISIBLE else View.GONE
+        tvCockpitEta.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) {
+            tvBandEta.text = eta
+            tvCockpitEta.text = eta
+        }
     }
 
     private fun setLiveBadge(label: String, iconRes: Int, textColorRes: Int, bgColorRes: Int) {
@@ -688,7 +725,8 @@ class MainActivity : AppCompatActivity() {
                 context = this,
                 distance = snap.distance,
                 direction = snap.direction,
-                roadOrDetail = snap.road
+                roadOrDetail = snap.road,
+                etaSummary = snap.etaSummary
             )
         } else {
             val sample = samples[sampleIndex % samples.size]
@@ -696,7 +734,8 @@ class MainActivity : AppCompatActivity() {
                 context = this,
                 distance = sample.distance,
                 direction = sample.direction,
-                roadOrDetail = sample.road
+                roadOrDetail = sample.road,
+                etaSummary = sample.etaSummary
             )
         }
 

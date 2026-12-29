@@ -9,6 +9,7 @@ object NavPreferences {
     private const val KEY_AUTO_DISMISS_SEC = "auto_dismiss_sec"
     private const val KEY_COOLDOWN_SEC = "cooldown_sec"
     private const val KEY_ARROW_STYLE = "arrow_style"
+    private const val KEY_SHOW_ETA = "show_eta"
 
     // Default 2 detik memberi respons cepat tanpa membuat Band bergetar berlebihan.
     const val DEFAULT_COOLDOWN_SEC = 2
@@ -22,6 +23,13 @@ object NavPreferences {
 
     fun setForwardingEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_FORWARDING_ENABLED, enabled).apply()
+    }
+
+    fun isShowEtaEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_ETA, true)
+
+    fun setShowEtaEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_ETA, enabled).apply()
     }
 
     fun getAutoDismissSeconds(context: Context): Int =

@@ -11,6 +11,7 @@ object DirectionArt {
         val title: String,
         val art: String,
         val shortRoad: String,
+        val shortEta: String,
         val body: String
     )
 
@@ -69,19 +70,22 @@ object DirectionArt {
         context: Context,
         distance: String?,
         direction: Type,
-        roadOrDetail: String
+        roadOrDetail: String,
+        etaSummary: String = ""
     ): FormattedNav = formatParts(
         style = getSelectedStyle(context),
         distance = distance,
         direction = direction,
-        roadOrDetail = roadOrDetail
+        roadOrDetail = roadOrDetail,
+        etaSummary = if (NavPreferences.isShowEtaEnabled(context)) etaSummary else ""
     )
 
     fun formatParts(
         style: Style,
         distance: String?,
         direction: Type,
-        roadOrDetail: String
+        roadOrDetail: String,
+        etaSummary: String = ""
     ): FormattedNav {
         val title = if (!distance.isNullOrBlank()) {
             "$distance · ${direction.shortLabel}"
@@ -91,8 +95,25 @@ object DirectionArt {
 
         val art = renderArt(direction, style)
         val shortRoad = roadOrDetail.trim().take(28)
-        val body = if (shortRoad.isNotBlank()) "$art\n$shortRoad" else art
-        return FormattedNav(title = title, art = art, shortRoad = shortRoad, body = body)
+        val shortEta = etaSummary.trim().take(28)
+        val body = buildString {
+            append(art)
+            if (shortRoad.isNotBlank()) {
+                append('\n')
+                append(shortRoad)
+            }
+            if (shortEta.isNotBlank()) {
+                append('\n')
+                append(shortEta)
+            }
+        }
+        return FormattedNav(
+            title = title,
+            art = art,
+            shortRoad = shortRoad,
+            shortEta = shortEta,
+            body = body
+        )
     }
 
     private fun renderArt(type: Type, style: Style): String = when (style) {

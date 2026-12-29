@@ -195,6 +195,19 @@
                             android:text="Jl. Jend. Sudirman"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
+
+                        <TextView
+                            android:id="@+id/tvBandEta"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:ellipsize="end"
+                            android:fontFeatureSettings="tnum"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="15 mnt · 5,5 km · 08.23"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10sp" />
                     </LinearLayout>
 
                     <!-- Kolom informasi realtime dan tombol uji -->
@@ -223,6 +236,17 @@
                             android:text="BELOK KIRI"
                             android:textColor="@color/accent_amber"
                             android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvCockpitEta"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:fontFeatureSettings="tnum"
+                            android:text="15 mnt · 5,5 km · 08.23"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -917,6 +941,53 @@
                         android:textAllCaps="false"
                         android:textSize="12sp"
                         app:cornerRadius="12dp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="16dp"
+                    android:background="@color/border_subtle" />
+
+                <!-- Sakelar Info ETA & Sisa Waktu -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:minHeight="48dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Tampilkan ETA &amp; Sisa Waktu"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Ikut kirim sisa waktu, total jarak, dan jam tiba dari Google Maps."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchShowEta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:contentDescription="Tampilkan sisa waktu, total jarak, dan jam tiba di Band"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

@@ -75,6 +75,7 @@ class MapsNotificationListener : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val infoText = extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.trim().orEmpty()
 
         val primaryTitle = if (title.isNotEmpty()) title else bigTitle
         val primaryText = if (text.isNotEmpty()) text else bigText
@@ -89,6 +90,7 @@ class MapsNotificationListener : NotificationListenerService() {
         // Lewati notifikasi Google Maps non-navigasi (ulasan, promo, pengingat lokasi).
         if (distance == null && direction == DirectionArt.Type.DEFAULT) return
 
+        val etaSummary = extractEtaSummary(subText, infoText, bigText)
         val detailLine = cleanDetailText(primaryTitle, primaryText, distance)
         val distanceMeters = parseDistanceMeters(distance)
         val nowMs = SystemClock.elapsedRealtime()
@@ -97,7 +99,8 @@ class MapsNotificationListener : NotificationListenerService() {
             context = this,
             distance = distance,
             direction = direction,
-            roadOrDetail = detailLine
+            roadOrDetail = detailLine,
+            etaSummary = etaSummary
         )
 
         if (!NavPreferences.isForwardingEnabled(this)) {
@@ -106,6 +109,7 @@ class MapsNotificationListener : NotificationListenerService() {
                 distance = distance,
                 distanceMeters = distanceMeters,
                 road = detailLine,
+                etaSummary = etaSummary,
                 formatted = formatted,
                 forwardedToBand = false,
                 deliveryNote = "Penerusan sedang dimatikan"
@@ -124,6 +128,7 @@ class MapsNotificationListener : NotificationListenerService() {
                 distance = distance,
                 distanceMeters = distanceMeters,
                 road = detailLine,
+                etaSummary = etaSummary,
                 formatted = formatted,
                 forwardedToBand = false,
                 deliveryNote = note
@@ -150,6 +155,7 @@ class MapsNotificationListener : NotificationListenerService() {
             distance = distance,
             distanceMeters = distanceMeters,
             road = detailLine,
+            etaSummary = etaSummary,
             formatted = formatted,
             forwardedToBand = sent,
             deliveryNote = if (sent) "Terkirim ke Band" else "Izin notifikasi belum aktif"
@@ -195,6 +201,14 @@ class MapsNotificationListener : NotificationListenerService() {
             """\b(\d+(?:[.,]\d+)?\s*(?:m|km|ft|mi|yd))\b""",
             RegexOption.IGNORE_CASE
         )
+        private val DURATION_REGEX = Regex(
+            """\b(\d+\s*(?:jam|j|hr|hrs|h)(?:\s*\d+\s*(?:mnt|menit|min|m))?|\d+\s*(?:mnt|menit|min))\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val CLOCK_ETA_REGEX = Regex(
+            """\b(\d{1,2}[:.]\d{2}(?:\s*(?:AM|PM))?)\b""",
+            RegexOption.IGNORE_CASE
+        )
 
         @Volatile
         private var activeInstance: WeakReference<MapsNotificationListener>? = null
@@ -205,6 +219,37 @@ class MapsNotificationListener : NotificationListenerService() {
 
         private fun extractDistance(source: String): String? =
             DISTANCE_REGEX.find(source)?.groupValues?.get(1)?.trim()
+
+        // Google Maps menempatkan sisa waktu, total jarak, dan jam tiba di EXTRA_SUB_TEXT.
+        private fun extractEtaSummary(subText: String, infoText: String, bigText: String): String {
+            val candidates = buildList {
+                if (subText.isNotBlank()) add(subText)
+                if (infoText.isNotBlank()) add(infoText)
+                bigText.lines().drop(1).forEach { line ->
+                    val trimmed = line.trim()
+                    if (trimmed.isNotBlank()) add(trimmed)
+                }
+            }
+
+            for (candidate in candidates) {
+                val durationMatch = DURATION_REGEX.find(candidate)
+                val duration = durationMatch?.groupValues?.get(1)?.trim()
+                val withoutDuration = if (durationMatch != null) {
+                    candidate.removeRange(durationMatch.range)
+                } else {
+                    candidate
+                }
+                val totalDistance = DISTANCE_REGEX.find(withoutDuration)?.groupValues?.get(1)?.trim()
+                val clockEta = CLOCK_ETA_REGEX.find(withoutDuration)?.groupValues?.get(1)?.trim()
+
+                val parts = listOfNotNull(duration, totalDistance, clockEta)
+                    .distinct()
+                if (parts.isNotEmpty() && (duration != null || clockEta != null)) {
+                    return parts.joinToString(" · ")
+                }
+            }
+            return ""
+        }
 
         private fun parseDistanceMeters(distance: String?): Int? {
             if (distance.isNullOrBlank()) return null
@@ -219,7 +264,8 @@ class MapsNotificationListener : NotificationListenerService() {
         }
 
         private fun cleanDetailText(title: String, text: String, distance: String?): String {
-            if (text.isNotEmpty()) return text
+            val firstLine = text.lineSequence().firstOrNull()?.trim().orEmpty()
+            if (firstLine.isNotEmpty()) return firstLine
             if (distance == null) return title
             return title.replace(distance, "", ignoreCase = true)
                 .trim(' ', '-', '•', ',')
