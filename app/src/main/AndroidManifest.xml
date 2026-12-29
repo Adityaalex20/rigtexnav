@@ -3,6 +3,9 @@
 
     <!-- Diperlukan pada Android 13+ (API 33+) untuk menampilkan notifikasi ke Huawei Band -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Menjaga sinkronisasi Google Maps tidak dibekukan Android saat aplikasi di latar belakang -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Hanya dipakai saat pengguna menekan Cek Update ke GitHub Releases -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Diperlukan agar aplikasi bisa membuka popup update APK dari dalam aplikasi -->
@@ -33,6 +36,15 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <service
+            android:name=".NavKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Realtime Google Maps navigation companion forwarding to Huawei Band 11 Pro" />
         </service>
 
         <provider

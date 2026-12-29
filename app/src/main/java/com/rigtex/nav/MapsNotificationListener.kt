@@ -1,6 +1,8 @@
 package com.rigtex.nav
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -17,12 +19,16 @@ class MapsNotificationListener : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         NavigationNotificationHelper.ensureChannel(this)
+        NavKeepAliveService.ensureServiceChannel(this)
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         activeInstance = WeakReference(this)
         NavigationStateHolder.setListenerConnected(true)
+        if (NavPreferences.isForwardingEnabled(this)) {
+            NavKeepAliveService.start(this)
+        }
         syncActiveMapsNotification()
     }
 
@@ -31,6 +37,9 @@ class MapsNotificationListener : NotificationListenerService() {
         activeInstance = null
         resetCache()
         NavigationStateHolder.setListenerConnected(false)
+        if (NavPreferences.isForwardingEnabled(this)) {
+            requestRebindIfNeeded(this)
+        }
     }
 
     override fun onDestroy() {
@@ -42,14 +51,21 @@ class MapsNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || sbn.packageName != GOOGLE_MAPS_PACKAGE) return
-        processMapsNotification(sbn, forceForward = false)
+        val handled = processMapsNotification(sbn, forceForward = false)
+        if (handled && NavPreferences.isForwardingEnabled(this)) {
+            NavKeepAliveService.start(this)
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn?.packageName != GOOGLE_MAPS_PACKAGE) return
-        resetCache()
-        NavigationStateHolder.clearNavigation()
-        NavigationNotificationHelper.cancelNavigationNotification(this)
+        // Cek ulang notifikasi aktif karena Maps bisa punya lebih dari satu notifikasi sekaligus.
+        val stillNavigating = hasActiveMapsNavigation()
+        if (!stillNavigating) {
+            resetCache()
+            NavigationStateHolder.clearNavigation()
+            NavigationNotificationHelper.cancelNavigationNotification(this)
+        }
     }
 
     fun syncActiveMapsNotification(forceForward: Boolean = false) {
@@ -59,38 +75,85 @@ class MapsNotificationListener : NotificationListenerService() {
             return
         } ?: return
 
-        val mapsSbn = currentNotifications.firstOrNull { it.packageName == GOOGLE_MAPS_PACKAGE }
-        if (mapsSbn != null) {
-            processMapsNotification(mapsSbn, forceForward = forceForward)
-        } else {
-            resetCache()
-            NavigationStateHolder.clearNavigation()
+        val mapsNotifications = currentNotifications.filter { it.packageName == GOOGLE_MAPS_PACKAGE }
+        for (mapsSbn in mapsNotifications) {
+            if (processMapsNotification(mapsSbn, forceForward = forceForward)) {
+                return
+            }
         }
+
+        resetCache()
+        NavigationStateHolder.clearNavigation()
     }
 
-    private fun processMapsNotification(sbn: StatusBarNotification, forceForward: Boolean) {
-        val extras = sbn.notification?.extras ?: return
+    private fun hasActiveMapsNavigation(): Boolean {
+        val currentNotifications = try {
+            activeNotifications
+        } catch (_: SecurityException) {
+            return false
+        } ?: return false
+
+        return currentNotifications
+            .filter { it.packageName == GOOGLE_MAPS_PACKAGE }
+            .any { isNavigationNotification(it) }
+    }
+
+    private fun isNavigationNotification(sbn: StatusBarNotification): Boolean {
+        val extras = sbn.notification?.extras ?: return false
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.joinToString(" ") { it.toString().trim() }
+            .orEmpty()
+        val combined = "$title $bigTitle $text $bigText $subText $textLines"
+        val direction = DirectionArt.resolve(combined)
+        val distance = extractDistance(title)
+            ?: extractDistance(bigTitle)
+            ?: extractDistance(text)
+            ?: extractDistance(bigText)
+            ?: extractDistance(textLines)
+        return distance != null || direction != DirectionArt.Type.DEFAULT
+    }
+
+    private fun processMapsNotification(sbn: StatusBarNotification, forceForward: Boolean): Boolean {
+        val extras = sbn.notification?.extras ?: return false
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
         val infoText = extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.trim().orEmpty()
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.joinToString("\n") { it.toString().trim() }
+            .orEmpty()
+        val ticker = sbn.notification?.tickerText?.toString()?.trim().orEmpty()
 
-        val primaryTitle = if (title.isNotEmpty()) title else bigTitle
-        val primaryText = if (text.isNotEmpty()) text else bigText
-        if (primaryTitle.isEmpty() && primaryText.isEmpty()) return
+        val primaryTitle = when {
+            title.isNotEmpty() -> title
+            bigTitle.isNotEmpty() -> bigTitle
+            else -> ticker
+        }
+        val primaryText = when {
+            text.isNotEmpty() -> text
+            bigText.isNotEmpty() -> bigText
+            else -> textLines
+        }
+        if (primaryTitle.isEmpty() && primaryText.isEmpty()) return false
 
-        val combinedForDirection = "$primaryTitle $primaryText $bigText $subText"
+        val combinedForDirection = "$primaryTitle $primaryText $bigText $subText $textLines $ticker"
         val direction = DirectionArt.resolve(combinedForDirection)
         val distance = extractDistance(primaryTitle)
             ?: extractDistance(primaryText)
             ?: extractDistance(bigText)
+            ?: extractDistance(textLines)
 
         // Lewati notifikasi Google Maps non-navigasi (ulasan, promo, pengingat lokasi).
-        if (distance == null && direction == DirectionArt.Type.DEFAULT) return
+        if (distance == null && direction == DirectionArt.Type.DEFAULT) return false
 
-        val etaSummary = extractEtaSummary(subText, infoText, bigText)
+        val etaSummary = extractEtaSummary(subText, infoText, bigText, textLines)
         val detailLine = cleanDetailText(primaryTitle, primaryText, distance)
         val distanceMeters = parseDistanceMeters(distance)
         val nowMs = SystemClock.elapsedRealtime()
@@ -114,7 +177,7 @@ class MapsNotificationListener : NotificationListenerService() {
                 forwardedToBand = false,
                 deliveryNote = "Penerusan sedang dimatikan"
             )
-            return
+            return true
         }
 
         val signature = "${formatted.title}|${formatted.body}"
@@ -133,7 +196,7 @@ class MapsNotificationListener : NotificationListenerService() {
                 forwardedToBand = false,
                 deliveryNote = note
             )
-            return
+            return true
         }
 
         val sent = NavigationNotificationHelper.showNavigationNotification(
@@ -160,6 +223,7 @@ class MapsNotificationListener : NotificationListenerService() {
             forwardedToBand = sent,
             deliveryNote = if (sent) "Terkirim ke Band" else "Izin notifikasi belum aktif"
         )
+        return true
     }
 
     private fun shouldForwardNow(
@@ -217,15 +281,31 @@ class MapsNotificationListener : NotificationListenerService() {
             activeInstance?.get()?.syncActiveMapsNotification(forceForward = forceForward)
         }
 
+        fun requestRebindIfNeeded(context: Context) {
+            if (activeInstance?.get() != null) return
+            runCatching {
+                requestRebind(ComponentName(context, MapsNotificationListener::class.java))
+            }
+        }
+
         private fun extractDistance(source: String): String? =
             DISTANCE_REGEX.find(source)?.groupValues?.get(1)?.trim()
 
         // Google Maps menempatkan sisa waktu, total jarak, dan jam tiba di EXTRA_SUB_TEXT.
-        private fun extractEtaSummary(subText: String, infoText: String, bigText: String): String {
+        private fun extractEtaSummary(
+            subText: String,
+            infoText: String,
+            bigText: String,
+            textLines: String
+        ): String {
             val candidates = buildList {
                 if (subText.isNotBlank()) add(subText)
                 if (infoText.isNotBlank()) add(infoText)
                 bigText.lines().drop(1).forEach { line ->
+                    val trimmed = line.trim()
+                    if (trimmed.isNotBlank()) add(trimmed)
+                }
+                textLines.lines().forEach { line ->
                     val trimmed = line.trim()
                     if (trimmed.isNotBlank()) add(trimmed)
                 }

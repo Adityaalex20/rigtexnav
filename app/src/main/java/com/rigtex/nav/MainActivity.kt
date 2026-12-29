@@ -157,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         NavigationNotificationHelper.ensureChannel(this)
+        NavKeepAliveService.ensureServiceChannel(this)
         AppUpdater.cleanupOldUpdates(this)
         bindViews()
         setupListeners()
@@ -171,6 +172,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        ensureBackgroundEngineState()
         MapsNotificationListener.syncNow(forceForward = false)
         refreshAllViews(animateLayout = false)
         if (waitingInstallPermission) {
@@ -257,8 +259,10 @@ class MainActivity : AppCompatActivity() {
         switchForwarding.setOnCheckedChangeListener { _, isChecked ->
             NavPreferences.setForwardingEnabled(this, isChecked)
             if (isChecked) {
+                ensureBackgroundEngineState()
                 MapsNotificationListener.syncNow(forceForward = true)
             } else {
+                NavKeepAliveService.stop(this)
                 NavigationNotificationHelper.cancelNavigationNotification(this)
             }
             refreshAllViews(animateLayout = true)
@@ -1084,6 +1088,17 @@ class MainActivity : AppCompatActivity() {
             diffSec < 2L -> "Baru saja"
             diffSec < 60L -> "$diffSec dtk lalu"
             else -> "${diffSec / 60L} mnt lalu"
+        }
+    }
+
+    private fun ensureBackgroundEngineState() {
+        val enabled = NavPreferences.isForwardingEnabled(this)
+        val listenerEnabled = isNotificationListenerEnabled()
+        if (enabled && listenerEnabled) {
+            MapsNotificationListener.requestRebindIfNeeded(this)
+            NavKeepAliveService.start(this)
+        } else {
+            NavKeepAliveService.stop(this)
         }
     }
 
