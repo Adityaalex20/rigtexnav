@@ -9,6 +9,8 @@ object NavigationStateHolder {
 
     data class Snapshot(
         val listenerConnected: Boolean = false,
+        val keepAliveRunning: Boolean = false,
+        val heartbeatCount: Int = 0,
         val isNavigating: Boolean = false,
         val direction: DirectionArt.Type = DirectionArt.Type.DEFAULT,
         val distance: String? = null,
@@ -55,6 +57,18 @@ object NavigationStateHolder {
                 )
             }
         }
+    }
+
+    fun setKeepAliveRunning(running: Boolean) {
+        update { copy(keepAliveRunning = running) }
+    }
+
+    fun onKeepAliveHeartbeat() {
+        val next = current.copy(
+            keepAliveRunning = true,
+            heartbeatCount = current.heartbeatCount + 1
+        )
+        current = next
     }
 
     fun onNavigationTick(

@@ -51,6 +51,14 @@ class MapsNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || sbn.packageName != GOOGLE_MAPS_PACKAGE) return
+
+        // Jika sistem sempat membekukan proses lalu melepas antrean notifikasi lama, langsung baca kondisi terbaru saja agar tidak spam.
+        val ageMs = System.currentTimeMillis() - sbn.postTime
+        if (ageMs > STALE_EVENT_THRESHOLD_MS) {
+            syncActiveMapsNotification(forceForward = false)
+            return
+        }
+
         val handled = processMapsNotification(sbn, forceForward = false)
         if (handled && NavPreferences.isForwardingEnabled(this)) {
             NavKeepAliveService.start(this)
@@ -68,6 +76,7 @@ class MapsNotificationListener : NotificationListenerService() {
         }
     }
 
+    @Synchronized
     fun syncActiveMapsNotification(forceForward: Boolean = false) {
         val currentNotifications = try {
             activeNotifications
@@ -75,7 +84,10 @@ class MapsNotificationListener : NotificationListenerService() {
             return
         } ?: return
 
-        val mapsNotifications = currentNotifications.filter { it.packageName == GOOGLE_MAPS_PACKAGE }
+        val mapsNotifications = currentNotifications
+            .filter { it.packageName == GOOGLE_MAPS_PACKAGE }
+            .sortedByDescending { it.postTime }
+
         for (mapsSbn in mapsNotifications) {
             if (processMapsNotification(mapsSbn, forceForward = forceForward)) {
                 return
@@ -118,6 +130,7 @@ class MapsNotificationListener : NotificationListenerService() {
         return distance != null || direction != DirectionArt.Type.DEFAULT
     }
 
+    @Synchronized
     private fun processMapsNotification(sbn: StatusBarNotification, forceForward: Boolean): Boolean {
         val extras = sbn.notification?.extras ?: return false
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
@@ -182,7 +195,8 @@ class MapsNotificationListener : NotificationListenerService() {
 
         val signature = "${formatted.title}|${formatted.body}"
         val isDuplicate = !forceForward && signature == lastSentSignature
-        val allowedByPolicy = forceForward || shouldForwardNow(direction, detailLine, distanceMeters, nowMs)
+        val hitBurstFloor = !forceForward && lastSentAtMs > 0L && (nowMs - lastSentAtMs) < MIN_BURST_GUARD_MS
+        val allowedByPolicy = forceForward || (!hitBurstFloor && shouldForwardNow(direction, detailLine, distanceMeters, nowMs))
 
         if (isDuplicate || !allowedByPolicy) {
             val note = if (isDuplicate) "Sudah tampil di Band" else "Menunggu jeda update"
@@ -250,6 +264,7 @@ class MapsNotificationListener : NotificationListenerService() {
         return cooldownMs <= 0L || (nowMs - lastSentAtMs) >= cooldownMs
     }
 
+    @Synchronized
     private fun resetCache() {
         lastSentSignature = null
         lastDirection = null
@@ -260,6 +275,8 @@ class MapsNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val GOOGLE_MAPS_PACKAGE = "com.google.android.apps.maps"
+        private const val STALE_EVENT_THRESHOLD_MS = 6_000L
+        private const val MIN_BURST_GUARD_MS = 900L
         private val APPROACH_MILESTONES_METERS = intArrayOf(200, 100, 50, 20)
         private val DISTANCE_REGEX = Regex(
             """\b(\d+(?:[.,]\d+)?\s*(?:m|km|ft|mi|yd))\b""",
@@ -276,6 +293,8 @@ class MapsNotificationListener : NotificationListenerService() {
 
         @Volatile
         private var activeInstance: WeakReference<MapsNotificationListener>? = null
+
+        fun isConnected(): Boolean = activeInstance?.get() != null
 
         fun syncNow(forceForward: Boolean = false) {
             activeInstance?.get()?.syncActiveMapsNotification(forceForward = forceForward)

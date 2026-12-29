@@ -79,6 +79,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ivBatteryIcon: ImageView
     private lateinit var tvBatteryDesc: TextView
     private lateinit var btnBatterySettings: MaterialButton
+    private lateinit var tvAutostartDesc: TextView
+    private lateinit var btnAutostartSettings: MaterialButton
 
     private lateinit var tvStyleSelectedName: TextView
     private lateinit var tvStyleSelectedCaption: TextView
@@ -225,6 +227,9 @@ class MainActivity : AppCompatActivity() {
         ivBatteryIcon = findViewById(R.id.ivBatteryIcon)
         tvBatteryDesc = findViewById(R.id.tvBatteryDesc)
         btnBatterySettings = findViewById(R.id.btnBatterySettings)
+        tvAutostartDesc = findViewById(R.id.tvAutostartDesc)
+        btnAutostartSettings = findViewById(R.id.btnAutostartSettings)
+        tvAutostartDesc.text = "Aktifkan Mulai Otomatis / Latar Belakang (${Build.MANUFACTURER})"
 
         tvStyleSelectedName = findViewById(R.id.tvStyleSelectedName)
         tvStyleSelectedCaption = findViewById(R.id.tvStyleSelectedCaption)
@@ -291,6 +296,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
         btnBatterySettings.setOnClickListener { openBatteryOptimizationSettings() }
+        btnAutostartSettings.setOnClickListener { openOemAutostartSettings() }
 
         btnCooldown1.setOnClickListener { updateCooldown(1) }
         btnCooldown2.setOnClickListener { updateCooldown(2) }
@@ -478,7 +484,14 @@ class MainActivity : AppCompatActivity() {
             tvCockpitHint.text = when {
                 !isReady -> "Selesaikan checklist izin di bawah agar navigasi Google Maps terbaca."
                 !forwardingEnabled -> "Nyalakan sakelar Aktif di kanan atas untuk meneruskan arah ke Band."
-                else -> "Mulai navigasi di Google Maps untuk tampil live, atau uji lewat tombol di bawah."
+                else -> {
+                    val bgStatus = if (snap.keepAliveRunning) {
+                        "Latar aktif · cek ${snap.heartbeatCount}x · terkirim ${snap.forwardedCount}x"
+                    } else {
+                        "Layanan latar sedang bersiap"
+                    }
+                    "Mulai rute Google Maps untuk update realtime.\n$bgStatus"
+                }
             }
             btnSecondaryCockpit.text = "Ganti Contoh Arah"
         }
@@ -783,6 +796,38 @@ class MainActivity : AppCompatActivity() {
         } else {
             openAppDetailsSettings()
         }
+    }
+
+    private fun openOemAutostartSettings() {
+        val candidates = listOf(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+            ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity"),
+            ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")
+        )
+        for (component in candidates) {
+            val intent = Intent().setComponent(component)
+            if (intent.resolveActivity(packageManager) != null) {
+                try {
+                    startActivity(intent)
+                    return
+                } catch (_: Exception) {
+                    // Lanjut ke kandidat berikutnya atau fallback ke Info Aplikasi.
+                }
+            }
+        }
+        Toast.makeText(
+            this,
+            "Aktifkan Izinkan Aktivitas Latar Belakang & Baterai Tanpa Batas untuk RIGTEXNAV",
+            Toast.LENGTH_LONG
+        ).show()
+        openAppDetailsSettings()
     }
 
     private fun openAppDetailsSettings() {
