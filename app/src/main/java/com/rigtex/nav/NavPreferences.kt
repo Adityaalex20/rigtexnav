@@ -59,10 +59,10 @@ object NavPreferences {
     fun getArrowStyle(context: Context): DirectionArt.Style {
         val name = prefs(context).getString(
             KEY_ARROW_STYLE,
-            DirectionArt.Style.COLORED_POSITIONED.name
+            DirectionArt.Style.LED_AMBER.name
         )
         return DirectionArt.Style.entries.firstOrNull { it.name == name }
-            ?: DirectionArt.Style.COLORED_POSITIONED
+            ?: DirectionArt.Style.LED_AMBER
     }
 
     fun setArrowStyle(context: Context, style: DirectionArt.Style) {

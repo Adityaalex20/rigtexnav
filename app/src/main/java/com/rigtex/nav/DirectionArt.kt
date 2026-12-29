@@ -4,8 +4,10 @@ import android.content.Context
 
 object DirectionArt {
 
-    // Pengisi gelap agar posisi panah ke tengah/kanan tidak di-trim oleh layar Huawei Band.
+    // Pengisi gelap agar posisi panah berbasis blok emoji tidak di-trim oleh layar Huawei Band.
     private const val D = "⬛"
+    // Spasi penuh CJK agar perataan garis rambu tanpa blok gelap tetap terjaga di firmware Huawei.
+    private const val S = "\u3000"
 
     data class FormattedNav(
         val title: String,
@@ -15,10 +17,14 @@ object DirectionArt {
         val body: String
     )
 
-    enum class Style(val shortTitle: String, val caption: String) {
-        COLORED_POSITIONED("Aksen Kuning", "Blok kuning + posisi arah"),
-        WHITE_POSITIONED("Putih Minimal", "Blok putih kontras tinggi"),
-        CLEAN_EMOJI("Emoji Tunggal", "Ikon ringkas satu baris")
+    enum class Style(val shortTitle: String, val badgeGlyph: String, val caption: String) {
+        LED_AMBER("LED Kuning", "🟨◀", "Mata panah utuh satu warna"),
+        HIGHWAY_GREEN("Tol Hijau", "🟩⬜", "Kepala hijau + batang putih"),
+        TRIPLE_ARROW("Panah 3x", "⬅️⬅️", "Satu baris ringkas, ETA lega"),
+        CLEAN_LINE("Garis Rambu", "◄━┓", "Garis tegas tanpa kotak hitam"),
+        COLORED_POSITIONED("Aksen Kuning", "🟨▶", "Gaya klasik kuning + putih"),
+        WHITE_POSITIONED("Putih Minimal", "⬜▶", "Gaya klasik blok putih"),
+        CLEAN_EMOJI("Emoji Tunggal", "⬅️", "Gaya klasik satu ikon")
     }
 
     enum class Type(val shortLabel: String) {
@@ -117,9 +123,210 @@ object DirectionArt {
     }
 
     private fun renderArt(type: Type, style: Style): String = when (style) {
+        Style.LED_AMBER -> renderLedAmber(type)
+        Style.HIGHWAY_GREEN -> renderHighwayGreen(type)
+        Style.TRIPLE_ARROW -> renderTripleArrow(type)
+        Style.CLEAN_LINE -> renderCleanLine(type)
         Style.COLORED_POSITIONED -> renderColoredPositioned(type)
         Style.WHITE_POSITIONED -> renderWhitePositioned(type)
         Style.CLEAN_EMOJI -> renderCleanEmoji(type)
+    }
+
+    private fun renderLedAmber(type: Type): String = when (type) {
+        Type.LEFT -> """
+            ${D}🟨${D}${D}${D}
+            🟨🟨🟨🟨🟨
+            ${D}🟨${D}${D}${D}
+            ${D}${D}${D}${D}🟨
+        """.trimIndent()
+
+        Type.RIGHT -> """
+            ${D}${D}${D}🟨${D}
+            🟨🟨🟨🟨🟨
+            ${D}${D}${D}🟨${D}
+            🟨${D}${D}${D}${D}
+        """.trimIndent()
+
+        Type.U_TURN -> """
+            ${D}🟨🟨🟨${D}
+            🟨${D}${D}${D}🟨
+            🟨${D}${D}${D}🟨
+            🔻${D}${D}${D}🟨
+        """.trimIndent()
+
+        Type.ROUNDABOUT -> """
+            ${D}${D}🔺${D}${D}
+            ${D}🟨${D}🟨${D}
+            ${D}🟨${D}🟨${D}
+            ${D}${D}🟨${D}${D}
+        """.trimIndent()
+
+        Type.STRAIGHT -> """
+            ${D}${D}🟨${D}${D}
+            ${D}🟨🟨🟨${D}
+            ${D}${D}🟨${D}${D}
+            ${D}${D}🟨${D}${D}
+        """.trimIndent()
+
+        Type.SLIGHT_LEFT -> """
+            🟨🟨🟨${D}${D}
+            🟨🟨${D}${D}${D}
+            🟨${D}🟨${D}${D}
+            ${D}${D}${D}🟨${D}
+        """.trimIndent()
+
+        Type.SLIGHT_RIGHT -> """
+            ${D}${D}🟨🟨🟨
+            ${D}${D}${D}🟨🟨
+            ${D}${D}🟨${D}🟨
+            ${D}🟨${D}${D}${D}
+        """.trimIndent()
+
+        Type.DESTINATION -> """
+            ${D}🏁🏁🏁${D}
+            ${D}🏁🟨🏁${D}
+            ${D}${D}🟨${D}${D}
+            ${D}${D}🟨${D}${D}
+        """.trimIndent()
+
+        Type.DEFAULT -> """
+            ${D}${D}🟨${D}${D}
+            ${D}🟨⬜🟨${D}
+            ${D}${D}🟨${D}${D}
+        """.trimIndent()
+    }
+
+    private fun renderHighwayGreen(type: Type): String = when (type) {
+        Type.LEFT -> """
+            ${D}🟩${D}${D}${D}
+            🟩🟩🟩⬜⬜
+            ${D}🟩${D}${D}⬜
+            ${D}${D}${D}${D}⬜
+        """.trimIndent()
+
+        Type.RIGHT -> """
+            ${D}${D}${D}🟩${D}
+            ⬜⬜🟩🟩🟩
+            ⬜${D}${D}🟩${D}
+            ⬜${D}${D}${D}${D}
+        """.trimIndent()
+
+        Type.U_TURN -> """
+            ${D}🟩🟩⬜${D}
+            🟩${D}${D}${D}⬜
+            🟩${D}${D}${D}⬜
+            🔻${D}${D}${D}⬜
+        """.trimIndent()
+
+        Type.ROUNDABOUT -> """
+            ${D}${D}🟩${D}${D}
+            ${D}🟩${D}🟩${D}
+            ${D}⬜${D}⬜${D}
+            ${D}${D}⬜${D}${D}
+        """.trimIndent()
+
+        Type.STRAIGHT -> """
+            ${D}${D}🟩${D}${D}
+            ${D}🟩🟩🟩${D}
+            ${D}${D}⬜${D}${D}
+            ${D}${D}⬜${D}${D}
+        """.trimIndent()
+
+        Type.SLIGHT_LEFT -> """
+            🟩🟩🟩${D}${D}
+            🟩🟩${D}${D}${D}
+            🟩${D}⬜${D}${D}
+            ${D}${D}${D}⬜${D}
+        """.trimIndent()
+
+        Type.SLIGHT_RIGHT -> """
+            ${D}${D}🟩🟩🟩
+            ${D}${D}${D}🟩🟩
+            ${D}${D}⬜${D}🟩
+            ${D}⬜${D}${D}${D}
+        """.trimIndent()
+
+        Type.DESTINATION -> """
+            ${D}🏁🏁🏁${D}
+            ${D}🏁🟩🏁${D}
+            ${D}${D}⬜${D}${D}
+            ${D}${D}⬜${D}${D}
+        """.trimIndent()
+
+        Type.DEFAULT -> """
+            ${D}${D}🟩${D}${D}
+            ${D}🟩⬜🟩${D}
+            ${D}${D}⬜${D}${D}
+        """.trimIndent()
+    }
+
+    private fun renderTripleArrow(type: Type): String = when (type) {
+        Type.LEFT -> "⬅️⬅️⬅️"
+        Type.RIGHT -> "➡️➡️➡️"
+        Type.U_TURN -> "↩️↩️"
+        Type.ROUNDABOUT -> "🔄🔄"
+        Type.STRAIGHT -> "⬆️⬆️⬆️"
+        Type.SLIGHT_LEFT -> "↖️↖️"
+        Type.SLIGHT_RIGHT -> "↗️↗️"
+        Type.DESTINATION -> "🏁🏁"
+        Type.DEFAULT -> "🧭"
+    }
+
+    private fun renderCleanLine(type: Type): String = when (type) {
+        Type.LEFT -> """
+            ◄━━━┓
+            ${S}${S}${S}┃
+            ${S}${S}${S}┃
+        """.trimIndent()
+
+        Type.RIGHT -> """
+            ┏━━━►
+            ┃
+            ┃
+        """.trimIndent()
+
+        Type.U_TURN -> """
+            ┏━━┓
+            ┃${S}┃
+            ▼${S}┃
+        """.trimIndent()
+
+        Type.ROUNDABOUT -> """
+            ${S}▲
+            ┏┻┓
+            ┗┳┛
+            ${S}┃
+        """.trimIndent()
+
+        Type.STRAIGHT -> """
+            ${S}▲
+            ${S}┃
+            ${S}┃
+        """.trimIndent()
+
+        Type.SLIGHT_LEFT -> """
+            ↖━┓
+            ${S}┃
+            ${S}┃
+        """.trimIndent()
+
+        Type.SLIGHT_RIGHT -> """
+            ┏━↗
+            ┃
+            ┃
+        """.trimIndent()
+
+        Type.DESTINATION -> """
+            ${S}🏁
+            ${S}┃
+            ${S}┃
+        """.trimIndent()
+
+        Type.DEFAULT -> """
+            ${S}▲
+            ◄━╋━►
+            ${S}▼
+        """.trimIndent()
     }
 
     private fun renderColoredPositioned(type: Type): String = when (type) {

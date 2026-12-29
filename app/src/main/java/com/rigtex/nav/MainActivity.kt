@@ -13,13 +13,16 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
+import android.graphics.Typeface
 import android.transition.AutoTransition
 import android.transition.TransitionManager
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,12 +77,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvBatteryDesc: TextView
     private lateinit var btnBatterySettings: MaterialButton
 
-    private lateinit var cardStyleColored: MaterialCardView
-    private lateinit var cardStyleWhite: MaterialCardView
-    private lateinit var cardStyleClean: MaterialCardView
-    private lateinit var tvStyleColoredLabel: TextView
-    private lateinit var tvStyleWhiteLabel: TextView
-    private lateinit var tvStyleCleanLabel: TextView
+    private lateinit var tvStyleSelectedName: TextView
+    private lateinit var tvStyleSelectedCaption: TextView
+    private lateinit var containerStyleOptions: LinearLayout
+    private val styleOptionViews = mutableMapOf<DirectionArt.Style, Pair<MaterialCardView, TextView>>()
 
     private lateinit var tvCooldownValue: TextView
     private lateinit var btnCooldown1: MaterialButton
@@ -203,12 +204,10 @@ class MainActivity : AppCompatActivity() {
         tvBatteryDesc = findViewById(R.id.tvBatteryDesc)
         btnBatterySettings = findViewById(R.id.btnBatterySettings)
 
-        cardStyleColored = findViewById(R.id.cardStyleColored)
-        cardStyleWhite = findViewById(R.id.cardStyleWhite)
-        cardStyleClean = findViewById(R.id.cardStyleClean)
-        tvStyleColoredLabel = findViewById(R.id.tvStyleColoredLabel)
-        tvStyleWhiteLabel = findViewById(R.id.tvStyleWhiteLabel)
-        tvStyleCleanLabel = findViewById(R.id.tvStyleCleanLabel)
+        tvStyleSelectedName = findViewById(R.id.tvStyleSelectedName)
+        tvStyleSelectedCaption = findViewById(R.id.tvStyleSelectedCaption)
+        containerStyleOptions = findViewById(R.id.containerStyleOptions)
+        buildStyleOptionCards()
 
         tvCooldownValue = findViewById(R.id.tvCooldownValue)
         btnCooldown1 = findViewById(R.id.btnCooldown1)
@@ -262,10 +261,6 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
         btnBatterySettings.setOnClickListener { openBatteryOptimizationSettings() }
-
-        cardStyleColored.setOnClickListener { selectArrowStyle(DirectionArt.Style.COLORED_POSITIONED) }
-        cardStyleWhite.setOnClickListener { selectArrowStyle(DirectionArt.Style.WHITE_POSITIONED) }
-        cardStyleClean.setOnClickListener { selectArrowStyle(DirectionArt.Style.CLEAN_EMOJI) }
 
         btnCooldown1.setOnClickListener { updateCooldown(1) }
         btnCooldown2.setOnClickListener { updateCooldown(2) }
@@ -580,11 +575,78 @@ class MainActivity : AppCompatActivity() {
         button.setTextColor(textColor)
     }
 
+    private fun buildStyleOptionCards() {
+        containerStyleOptions.removeAllViews()
+        styleOptionViews.clear()
+
+        val density = resources.displayMetrics.density
+        val cardWidth = (112 * density).toInt()
+        val cardGap = (8 * density).toInt()
+        val innerPad = (10 * density).toInt()
+        val minCardHeight = (78 * density).toInt()
+        val labelMarginTop = (6 * density).toInt()
+        val cornerRadiusPx = 14f * density
+
+        DirectionArt.Style.entries.forEachIndexed { index, style ->
+            val card = MaterialCardView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (index < DirectionArt.Style.entries.lastIndex) {
+                        marginEnd = cardGap
+                    }
+                }
+                radius = cornerRadiusPx
+                cardElevation = 0f
+                isClickable = true
+                isFocusable = true
+                contentDescription = "${style.shortTitle}: ${style.caption}"
+                setOnClickListener { selectArrowStyle(style) }
+            }
+
+            val content = LinearLayout(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumHeight = minCardHeight
+                setPadding(innerPad, innerPad, innerPad, innerPad)
+            }
+
+            val tvGlyph = TextView(this).apply {
+                text = style.badgeGlyph
+                textSize = 18f
+                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            }
+
+            val tvLabel = TextView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = labelMarginTop
+                }
+                text = style.shortTitle
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTypeface(null, Typeface.BOLD)
+            }
+
+            content.addView(tvGlyph)
+            content.addView(tvLabel)
+            card.addView(content)
+            containerStyleOptions.addView(card)
+            styleOptionViews[style] = card to tvLabel
+        }
+    }
+
     private fun renderStyleSelector() {
         val current = DirectionArt.getSelectedStyle(this)
-        styleOptionCard(cardStyleColored, tvStyleColoredLabel, current == DirectionArt.Style.COLORED_POSITIONED)
-        styleOptionCard(cardStyleWhite, tvStyleWhiteLabel, current == DirectionArt.Style.WHITE_POSITIONED)
-        styleOptionCard(cardStyleClean, tvStyleCleanLabel, current == DirectionArt.Style.CLEAN_EMOJI)
+        tvStyleSelectedName.text = current.shortTitle
+        tvStyleSelectedCaption.text = "${current.caption} · Geser untuk 7 gaya"
+        for ((style, pair) in styleOptionViews) {
+            styleOptionCard(pair.first, pair.second, style == current)
+        }
     }
 
     private fun styleOptionCard(card: MaterialCardView, label: TextView, selected: Boolean) {
